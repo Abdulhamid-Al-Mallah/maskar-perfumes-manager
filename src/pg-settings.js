@@ -42,9 +42,9 @@ window.render_settings = async function() {
       <div class="settings-section">
         <h3>🏪 Shop Info</h3>
         <div class="form-grid">
-          <div class="form-group"><label>${t('shopName','settings')}</label><input id="stShopName" value="${s.shopName||'MASKAR Perfumes'}"></div>
-          <div class="form-group"><label>${t('shopPhone','settings')}</label><input id="stShopPhone" value="${s.shopPhone||''}"></div>
-          <div class="form-group full-width"><label>${t('shopAddr','settings')}</label><textarea id="stShopAddr" rows="2">${s.shopAddress||''}</textarea></div>
+          <div class="form-group"><label>${t('shopName','settings')}</label><input id="stShopName" value="${escapeHtml(s.shopName||'MASKAR Perfumes')}"></div>
+          <div class="form-group"><label>${t('shopPhone','settings')}</label><input id="stShopPhone" value="${escapeHtml(s.shopPhone||'')}"></div>
+          <div class="form-group full-width"><label>${t('shopAddr','settings')}</label><textarea id="stShopAddr" rows="2">${escapeHtml(s.shopAddress||'')}</textarea></div>
         </div>
       </div>
 
@@ -98,9 +98,6 @@ window.saveAllSettings = async function() {
   APP.settings.lowStockThreshold = parseInt(document.getElementById('stLowThresh').value) || 5;
   APP.settings.profitPercentage = parseFloat(document.getElementById('stProfitPct').value) || 0;
 
-  // Cleanup old settings if any
-  delete APP.settings.billLanguage;
-  delete APP.billLang;
 
   const res = await window.api.saveSettings(APP.settings);
   if (res.success) {

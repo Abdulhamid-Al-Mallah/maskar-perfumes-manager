@@ -59,8 +59,8 @@ window.render_inventory = async function() {
         ${pgData.items.map(p => {
           const low = (p.stock||0) <= thresh;
           return `<tr>
-            <td class="text-muted">${p.sku||'-'}</td>
-            <td class="fw-700">${getProductName(p)}</td>
+            <td class="text-muted">${escapeHtml(p.sku||'-')}</td>
+            <td class="fw-700">${escapeHtml(getProductName(p))}</td>
             <td><input type="number" class="inv-stock" data-id="${p.id}" value="${p.stock||0}" min="0" style="width:80px;padding:6px 10px"></td>
             <td><span class="badge ${low?'badge-low':'badge-ok'}">${low?'Low':'OK'}</span></td>
             <td><div class="table-actions">
@@ -104,4 +104,5 @@ window.render_inventory = async function() {
 
   // Pagination
   pg.querySelectorAll('.page-btn[data-p]').forEach(b => b.addEventListener('click', () => { _invPage = parseInt(b.dataset.p); render_inventory(); }));
+  if (typeof window.updateSystemAlerts === 'function') window.updateSystemAlerts();
 };

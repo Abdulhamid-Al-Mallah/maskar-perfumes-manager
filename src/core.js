@@ -124,9 +124,21 @@ const ICONS = {
   download: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
   search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
   printer: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>',
+  copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>',
 };
 
 const NAV_ITEMS = ['dashboard','products','inventory','orders','customers','accounting','calculator','settings'];
+
+// ── HTML Escaping (XSS prevention) ──
+function escapeHtml(str) {
+  if (str == null) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 // ── Utilities ──
 function uid() { return Date.now().toString() + Math.floor(Math.random() * 1000).toString().padStart(3, '0'); }
@@ -180,12 +192,32 @@ function convertToLocal(usd) {
   return (parseFloat(usd) || 0) * rate;
 }
 
+// ── Currency Utilities ──
+function convertToUSD(amount, currencyCode, settings) {
+  const amt = parseFloat(amount) || 0;
+  const eCur = currencyCode || 'USD';
+  if (eCur === 'USD') return amt;
+  const sets = settings || APP.settings;
+  const currObj = (sets.currencies || []).find(c => c.code === eCur);
+  const rate = currObj ? currObj.rate : 1;
+  return amt / (rate || 1);
+}
+
+function calcMonthlyFeePerProduct(expenses, settings) {
+  const exps = expenses || APP.expenses || [];
+  const sets = settings || APP.settings || {};
+  const recurringExpenses = exps.filter(e => e.recurring === true || e.recurring === 'true');
+  const totalRecurringUSD = recurringExpenses.reduce((sum, e) => sum + convertToUSD(e.amount, e.currency, sets), 0);
+  const estSales = parseInt(sets.estimatedMonthlySales) || 1000;
+  return totalRecurringUSD / (estSales || 1);
+}
+
 // ── Toast ──
 function showToast(msg, type='success') {
   const container = document.getElementById('toastContainer');
   const el = document.createElement('div');
   el.className = `toast toast-${type}`;
-  el.innerHTML = msg;
+  el.textContent = msg;
   container.appendChild(el);
   requestAnimationFrame(() => el.classList.add('show'));
   setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 400); }, 5000);
@@ -262,17 +294,28 @@ async function navigateTo(page) {
   document.querySelectorAll('.page-section').forEach(s => s.classList.toggle('active', s.id===`page-${page}`));
   // Refresh page data
   if (typeof window[`render_${page}`] === 'function') await window[`render_${page}`]();
+  if (typeof window.updateSystemAlerts === 'function') window.updateSystemAlerts();
 }
 
 // ── Data Loading ──
 async function loadAllData() {
-  APP.products = await window.api.getProducts() || [];
-  APP.orders = await window.api.getOrders() || [];
-  APP.customers = await window.api.getCustomers() || [];
-  APP.expenses = await window.api.getExpenses() || [];
-  APP.materials = await window.api.getMaterials() || [];
-  APP.settings = await window.api.getSettings() || {};
+  const [products, orders, customers, expenses, materials, settings] = await Promise.all([
+    window.api.getProducts(),
+    window.api.getOrders(),
+    window.api.getCustomers(),
+    window.api.getExpenses(),
+    window.api.getMaterials(),
+    window.api.getSettings()
+  ]);
+
+  APP.products = products || [];
+  APP.orders = orders || [];
+  APP.customers = customers || [];
+  APP.expenses = expenses || [];
+  APP.materials = materials || [];
+  APP.settings = settings || {};
   APP.lang = 'en';
+
   if (typeof window.updateSystemAlerts === 'function') {
     window.updateSystemAlerts();
   }
@@ -347,7 +390,7 @@ window.showLowStockAlertsModal = function() {
           <div style="display: flex; flex-direction: column; gap: 8px; max-height: 180px; overflow-y: auto; padding-right: 4px;">
             ${lowProd.map(p => `
               <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: rgba(255,255,255,0.03); border-radius: 6px; border-left: 3px solid var(--error);">
-                <span class="fw-700">${getProductName(p)}</span>
+                <span class="fw-700">${escapeHtml(getProductName(p))}</span>
                 <span class="badge badge-cancelled" style="font-weight: 700; font-size: 0.85rem;">${p.stock || 0} left</span>
               </div>
             `).join('')}
@@ -361,7 +404,7 @@ window.showLowStockAlertsModal = function() {
           <div style="display: flex; flex-direction: column; gap: 8px; max-height: 180px; overflow-y: auto; padding-right: 4px;">
             ${lowMat.map(m => `
               <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: rgba(255,255,255,0.03); border-radius: 6px; border-left: 3px solid var(--pending);">
-                <span class="fw-700">${m.name}</span>
+                <span class="fw-700">${escapeHtml(m.name)}</span>
                 <span class="badge badge-pending" style="font-weight: 700; font-size: 0.85rem;">${m.stock || 0} ${m.unitType||''} left</span>
               </div>
             `).join('')}
@@ -556,21 +599,10 @@ async function initApp() {
 window.recalculateAllProductPrices = async function() {
   try {
     const settings = await window.api.getSettings() || {};
-    const profitPct = parseFloat(settings.profitPercentage) || 0;
-    const estSales = parseInt(settings.estimatedMonthlySales) || 1;
-    
     const expenses = await window.api.getExpenses() || [];
-    const recurringExpenses = expenses.filter(e => e.recurring === true || e.recurring === 'true');
-    const totalRecurringUSD = recurringExpenses.reduce((s, e) => {
-      const amt = parseFloat(e.amount) || 0;
-      const eCur = e.currency || 'USD';
-      if (eCur === 'USD') return s + amt;
-      const currObj = (settings.currencies || []).find(c => c.code === eCur);
-      const rate = currObj ? currObj.rate : 1;
-      return s + (amt / rate);
-    }, 0);
     
-    const monthlyFeePerProduct = totalRecurringUSD / (estSales || 1);
+    const monthlyFeePerProduct = calcMonthlyFeePerProduct(expenses, settings);
+    const profitPct = parseFloat(settings.profitPercentage) || 0;
     
     const products = await window.api.getProducts() || [];
     for (const p of products) {
@@ -600,5 +632,86 @@ window.getHeaderArrow = function(currentSort, ascVal, descVal) {
   return ' <span style="font-size: 0.7rem; opacity: 0.2; vertical-align: middle;">▲</span>';
 };
 
-document.addEventListener('DOMContentLoaded', initApp);
+// ── Clear Input Utility ──
+function initClearButtons(container = document) {
+  const inputs = container.querySelectorAll('input[type="text"]:not(.has-clear-btn), input:not([type]):not(.has-clear-btn), input[type="email"]:not(.has-clear-btn)');
+  inputs.forEach(input => {
+    if (input.readOnly || input.disabled || input.style.display === 'none' || input.type === 'hidden') return;
+    
+    input.classList.add('has-clear-btn');
+    
+    // Check if the input is currently focused, and record selection range
+    const isFocused = (document.activeElement === input);
+    const selectionStart = input.selectionStart;
+    const selectionEnd = input.selectionEnd;
+    
+    const wrapper = document.createElement('div');
+    wrapper.className = 'clear-input-wrapper';
+    wrapper.style.position = 'relative';
+    
+    // Transfer layout and sizing styles from input to wrapper
+    const layoutProps = ['width', 'maxWidth', 'minWidth', 'flex', 'flexGrow', 'flexShrink', 'flexBasis', 'margin', 'marginTop', 'marginBottom', 'marginLeft', 'marginRight'];
+    layoutProps.forEach(prop => {
+      if (input.style[prop]) {
+        wrapper.style[prop] = input.style[prop];
+        if (prop === 'width' || prop === 'maxWidth' || prop === 'minWidth') {
+          input.style[prop] = '100%';
+        }
+      }
+    });
+    
+    input.parentNode.insertBefore(wrapper, input);
+    wrapper.appendChild(input);
+    
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'clear-input-btn';
+    clearBtn.innerHTML = '&times;';
+    clearBtn.style.cssText = 'position: absolute; right: 10px; top: 50%; transform: translateY(-50%); background: none; border: none; font-size: 1.25rem; color: var(--text-muted); cursor: pointer; display: none; padding: 2px 6px; z-index: 5;';
+    
+    wrapper.appendChild(clearBtn);
+    
+    const toggleBtn = () => {
+      clearBtn.style.display = input.value ? 'block' : 'none';
+    };
+    
+    input.addEventListener('input', toggleBtn);
+    input.addEventListener('focus', toggleBtn);
+    
+    clearBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      input.value = '';
+      toggleBtn();
+      input.focus();
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    
+    toggleBtn();
+    
+    // Restore focus and cursor selection if it was active before wrapping
+    if (isFocused) {
+      input.focus();
+      if (selectionStart !== null && selectionEnd !== null) {
+        input.setSelectionRange(selectionStart, selectionEnd);
+      }
+    }
+  });
+}
+
+// Automatically init clear buttons for any dynamically loaded/rendered text inputs
+let isObserving = true;
+const observer = new MutationObserver(() => {
+  if (!isObserving) return;
+  isObserving = false;
+  initClearButtons();
+  isObserving = true;
+});
+observer.observe(document.body, { childList: true, subtree: true });
+
+document.addEventListener('DOMContentLoaded', () => {
+  initApp();
+  initClearButtons();
+});
 

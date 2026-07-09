@@ -21,7 +21,6 @@ window.render_orders = async function () {
    await loadAllData();
    const pg = document.getElementById("page-orders");
    const modals = document.getElementById("modalContainer");
-   const cur = APP.settings.defaultCurrency || "USD";
 
    let filtered = APP.orders.filter((o) => {
       if (_ordStatus !== "ALL" && o.status !== _ordStatus) return false;
@@ -89,9 +88,9 @@ window.render_orders = async function () {
                    .map((o) => {
                       const cust = APP.customers.find((c) => c.id === o.customerId);
                       return `<tr>
-            <td class="fw-700">${o.orderNumber || "-"}</td>
+            <td class="fw-700">${escapeHtml(o.orderNumber || '-')}</td>
             <td class="text-muted">${fmtDate(o.createdAt)}</td>
-            <td>${cust?.name || "-"}</td>
+            <td>${escapeHtml(cust?.name || '-')}</td>
             <td class="text-gold fw-700">${fmt(o.total, "USD")}</td>
             <td><span class="badge badge-${o.paymentMethod || "cash"}">${t(o.paymentMethod || "cash", "order")}</span></td>
             <td><span class="badge badge-${o.status}">${t(o.status, "order")}</span></td>
@@ -204,9 +203,9 @@ window.render_orders = async function () {
 
 window.openOrderModal = function (id) {
    const o = id ? APP.orders.find((x) => x.id === id) : null;
-   _cart = o
-      ? o.items.map((it) => ({ id: it.id, productId: it.productId, quantity: it.quantity, price: it.price }))
-      : [{ id: uid(), productId: "", quantity: 1, price: 0 }];
+     _cart = o
+        ? o.items.map((it) => ({ id: it.id, productId: it.productId, customName: it.customName || '', customCogs: it.customCogs || 0, quantity: it.quantity, price: it.price }))
+        : [{ id: uid(), productId: "", customName: "", customCogs: 0, quantity: 1, price: 0 }];
 
    const titleEl = document.querySelector("#orderModal .modal-header h2");
    if (titleEl) {
@@ -253,20 +252,27 @@ window.openOrderModal = function (id) {
          return nameMatch || phoneMatch;
       });
 
-      if (filtered.length === 0) {
-         omCustDropdown.innerHTML = `<div class="search-select-item" style="cursor: default; color: var(--text-muted); justify-content: center;">No customers found</div>`;
-      } else {
-         omCustDropdown.innerHTML = filtered
-            .map(
-               (c) => `
-        <div class="search-select-item" data-id="${c.id}" data-name="${c.name}" data-phone="${c.phone || ""}">
-          <span class="name">${c.name}</span>
-          ${c.phone ? `<span class="phone">${c.phone}</span>` : ""}
+      let itemsHtml = filtered
+         .map(
+            (c) => `
+        <div class="search-select-item" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-phone="${escapeHtml(c.phone || '')}">
+          <span class="name">${escapeHtml(c.name)}</span>
+          ${c.phone ? `<span class="phone">${escapeHtml(c.phone)}</span>` : ""}
         </div>
       `,
-            )
-            .join("");
+         )
+         .join("");
+
+      if (q) {
+         itemsHtml += `
+        <div class="search-select-item" id="omBtnAddCustQuick" style="color: var(--gold); font-weight: bold; justify-content: center; border-top: 1px solid var(--border);">
+          + Add "${escapeHtml(query)}" as Customer
+        </div>`;
+      } else if (filtered.length === 0) {
+         itemsHtml = `<div class="search-select-item" style="cursor: default; color: var(--text-muted); justify-content: center;">No customers found</div>`;
       }
+
+      omCustDropdown.innerHTML = itemsHtml;
 
       omCustDropdown.querySelectorAll(".search-select-item").forEach((item) => {
          if (item.dataset.id) {
@@ -281,6 +287,34 @@ window.openOrderModal = function (id) {
             });
          }
       });
+
+      const quickAddBtn = omCustDropdown.querySelector("#omBtnAddCustQuick");
+      if (quickAddBtn) {
+         quickAddBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            omCustDropdown.style.display = "none";
+            
+            // Ensure custModal exists in DOM
+            const modals = document.getElementById('modalContainer');
+            if (modals && !document.getElementById('custModal')) {
+               modals.insertAdjacentHTML('beforeend', renderModal('custModal', t('customer'), `
+                 <div class="form-grid">
+                   <div class="form-group full-width"><label>${t('name')}</label><input id="cmName"></div>
+                   <div class="form-group"><label>${t('phone')}</label><input id="cmPhone"></div>
+                   <div class="form-group"><label>${t('email')}</label><input id="cmEmail" type="email"></div>
+                   <div class="form-group full-width"><label>${t('address')}</label><textarea id="cmAddr" rows="2"></textarea></div>
+                   <div class="form-group"><label>${t('city')}</label><input id="cmCity"></div>
+                   <div class="form-group"><label>${t('country')}</label><input id="cmCountry"></div>
+                 </div><input type="hidden" id="cmId">`,
+                 `<button class="btn btn-outline" onclick="closeModal('custModal')">${t('cancel')}</button>
+                  <button class="btn btn-gold" onclick="saveCust()">${t('save')}</button>`));
+            }
+            
+            // Open customer modal with query pre-filled as name
+            openCustModal();
+            document.getElementById("cmName").value = query.trim();
+         });
+      }
    }
 
    // Handle click outside to close
@@ -321,52 +355,82 @@ window.openOrderModal = function (id) {
 };
 
 function renderCart() {
-   const cur = APP.settings.defaultCurrency || "USD";
    const el = document.getElementById("omCart");
-   el.innerHTML = _cart
-      .map(
-         (item, i) => `
-    <div class="cart-item">
-      <select class="cart-prod" data-i="${i}">
-        <option value="">-- Product --</option>
-        ${APP.products
-           .filter((p) => p.published !== false)
-           .map((p) => `<option value="${p.id}" ${p.id === item.productId ? "selected" : ""}>${getProductName(p)} (${p.stock || 0})</option>`)
-           .join("")}
-      </select>
-      <input type="number" class="cart-qty" data-i="${i}" value="${item.quantity}" min="1" placeholder="Qty">
-      <input type="number" class="cart-price" data-i="${i}" value="${item.price}" step="0.01" placeholder="Price">
-      <button class="btn-icon-only delete" onclick="_cart.splice(${i},1);renderCart()">${ICONS.trash}</button>
-    </div>`,
-      )
-      .join("");
+    el.innerHTML = _cart
+       .map(
+          (item, i) => `
+     <div class="cart-item">
+       <div style="display: flex; flex-direction: column; gap: 4px;">
+         <select class="cart-prod" data-i="${i}">
+           <option value="">-- Product --</option>
+           <option value="CUSTOM" ${item.productId === "CUSTOM" ? "selected" : ""}>-- Custom Item --</option>
+           ${APP.products
+              .filter((p) => p.published !== false)
+              .map((p) => `<option value="${p.id}" ${p.id === item.productId ? "selected" : ""}>${escapeHtml(getProductName(p))} (${p.stock || 0})</option>`)
+              .join("")}
+         </select>
+          ${item.productId === 'CUSTOM' ? `
+            <div class="flex gap-10 mt-4">
+              <input type="text" class="cart-custom-name" data-i="${i}" value="${escapeHtml(item.customName || '')}" placeholder="Item Name (e.g. Special Perfume)" style="flex: 2;">
+              <input type="number" class="cart-custom-cogs" data-i="${i}" value="${item.customCogs !== undefined && item.customCogs !== 0 ? item.customCogs : ''}" step="0.01" min="0" placeholder="Cost/unit ($)" style="flex: 1;">
+            </div>
+          ` : ''}
+       </div>
+       <input type="number" class="cart-qty" data-i="${i}" value="${item.quantity}" min="1" placeholder="Qty">
+       <input type="number" class="cart-price" data-i="${i}" value="${item.price}" step="0.01" placeholder="Price">
+       <button class="btn-icon-only delete" onclick="_cart.splice(${i},1);renderCart()">${ICONS.trash}</button>
+     </div>`,
+       )
+       .join("");
 
-   el.querySelectorAll(".cart-prod").forEach((s) =>
-      s.addEventListener("change", (e) => {
-         const i = parseInt(e.target.dataset.i);
-         const prod = APP.products.find((p) => p.id === e.target.value);
-         _cart[i].productId = e.target.value;
-         _cart[i].price = prod?.price || 0;
-         renderCart();
-      }),
-   );
-   el.querySelectorAll(".cart-qty").forEach((inp) =>
-      inp.addEventListener("input", (e) => {
-         _cart[parseInt(e.target.dataset.i)].quantity = parseInt(e.target.value) || 1;
-         updateOrderTotals();
-      }),
-   );
-   el.querySelectorAll(".cart-price").forEach((inp) =>
-      inp.addEventListener("input", (e) => {
-         _cart[parseInt(e.target.dataset.i)].price = parseFloat(e.target.value) || 0;
-         updateOrderTotals();
-      }),
-   );
-   updateOrderTotals();
+    el.querySelectorAll(".cart-prod").forEach((s) =>
+       s.addEventListener("change", (e) => {
+          const i = parseInt(e.target.dataset.i);
+          const val = e.target.value;
+          if (val === 'CUSTOM') {
+             _cart[i].productId = 'CUSTOM';
+             _cart[i].customName = _cart[i].customName || '';
+             _cart[i].customCogs = _cart[i].customCogs || 0;
+             _cart[i].price = _cart[i].price || 0;
+          } else {
+             const prod = APP.products.find((p) => p.id === val);
+             _cart[i].productId = val;
+             _cart[i].customName = '';
+             _cart[i].customCogs = 0;
+             _cart[i].price = prod?.price || 0;
+          }
+          renderCart();
+       }),
+    );
+    el.querySelectorAll(".cart-custom-name").forEach((inp) =>
+       inp.addEventListener("input", (e) => {
+          const i = parseInt(e.target.dataset.i);
+          _cart[i].customName = e.target.value;
+       })
+    );
+    el.querySelectorAll(".cart-custom-cogs").forEach((inp) =>
+       inp.addEventListener("input", (e) => {
+          const i = parseInt(e.target.dataset.i);
+          _cart[i].customCogs = parseFloat(e.target.value) || 0;
+       })
+    );
+    el.querySelectorAll(".cart-qty").forEach((inp) =>
+       inp.addEventListener("input", (e) => {
+          _cart[parseInt(e.target.dataset.i)].quantity = parseInt(e.target.value) || 1;
+          updateOrderTotals();
+       }),
+    );
+    el.querySelectorAll(".cart-price").forEach((inp) =>
+       inp.addEventListener("input", (e) => {
+          _cart[parseInt(e.target.dataset.i)].price = parseFloat(e.target.value) || 0;
+          updateOrderTotals();
+       }),
+    );
+    updateOrderTotals();
 }
 
 window.addCartItem = function () {
-   _cart.push({ id: uid(), productId: "", quantity: 1, price: 0 });
+   _cart.push({ id: uid(), productId: "", customName: "", customCogs: 0, quantity: 1, price: 0 });
    renderCart();
 };
 
@@ -397,20 +461,23 @@ window.saveOrder = async function () {
 
    const oldOrder = id ? APP.orders.find((o) => o.id === id) : null;
 
-   for (const it of validItems) {
-      if (it.quantity <= 0) return showToast("Quantity must be greater than 0", "error");
-      if (it.price < 0) return showToast("Price cannot be negative", "error");
+    for (const it of validItems) {
+       if (it.quantity <= 0) return showToast("Quantity must be greater than 0", "error");
+       if (it.price < 0) return showToast("Price cannot be negative", "error");
+       if (it.productId === 'CUSTOM' && !it.customName?.trim()) {
+          return showToast("Please enter a name for the custom item", "error");
+       }
 
-      const prod = APP.products.find((p) => p.id === it.productId);
-      if (prod) {
-         const oldItem = oldOrder ? oldOrder.items.find((oi) => oi.productId === it.productId) : null;
-         const allocatedQty = oldItem ? oldItem.quantity : 0;
-         const totalAvailable = (prod.stock || 0) + allocatedQty;
-         if (it.quantity > totalAvailable) {
-            return showToast(`Low stock: Only ${totalAvailable} of "${getProductName(prod)}" left (needed ${it.quantity})`, "error");
-         }
-      }
-   }
+       const prod = APP.products.find((p) => p.id === it.productId);
+       if (prod) {
+          const oldItem = oldOrder ? oldOrder.items.find((oi) => oi.productId === it.productId) : null;
+          const allocatedQty = oldItem ? oldItem.quantity : 0;
+          const totalAvailable = (prod.stock || 0) + allocatedQty;
+          if (it.quantity > totalAvailable) {
+             return showToast(`Low stock: Only ${totalAvailable} of "${getProductName(prod)}" left (needed ${it.quantity})`, "error");
+          }
+       }
+    }
 
    const dateVal = document.getElementById("omDate").value;
    const createdAt = dateVal ? new Date(dateVal).toISOString() : new Date().toISOString();
@@ -423,6 +490,8 @@ window.saveOrder = async function () {
       items: validItems.map((it) => ({
          id: it.id || uid(),
          productId: it.productId,
+         customName: it.productId === 'CUSTOM' ? (it.customName || 'Custom Item') : null,
+         customCogs: it.productId === 'CUSTOM' ? (parseFloat(it.customCogs) || 0) : null,
          quantity: it.quantity,
          price: it.price,
          total: it.quantity * it.price,
@@ -437,7 +506,6 @@ window.saveOrder = async function () {
 
    let res;
    if (id) {
-      const oldOrder = APP.orders.find((o) => o.id === id);
       order.id = id;
       order.orderNumber = oldOrder?.orderNumber;
       res = await window.api.updateOrder(order);
@@ -529,12 +597,12 @@ window.printOrder = async function (id) {
       return statusLabels[statusVal] || statusVal;
    };
 
-   let itemsHtml = o.items
-      .map((it) => {
-         const prod = APP.products.find((p) => p.id === it.productId);
-         const pName = prod ? getProductName(prod, "tr") : "-";
+    let itemsHtml = o.items
+       .map((it) => {
+          const prod = APP.products.find((p) => p.id === it.productId);
+          const pName = prod ? getProductName(prod, "tr") : (it.customName || "-");
          return `<tr>
-      <td style="white-space: nowrap;">${pName}</td>
+      <td style="white-space: nowrap;">${escapeHtml(pName)}</td>
       <td style="text-align: center; white-space: nowrap;">${it.quantity}</td>
       <td style="text-align: right; white-space: nowrap;">${formatBillCost(it.price)}</td>
     </tr>`;
@@ -557,19 +625,19 @@ window.printOrder = async function (id) {
         <tbody>
           <tr>
             <td style="width: fit-content; white-space: nowrap;">
-              <strong>Sipariş No:</strong> ${o.orderNumber || "-"}<br>
+              <strong>Sipariş No:</strong> ${escapeHtml(o.orderNumber || '-')}<br>
               <strong>Sipariş Tarihi:</strong> ${fmtDate(o.createdAt)}<br>
               <strong>Ödeme Durumu:</strong> ${getLocalizedPaymentStatus()}<br>
               <strong>Sipariş Durumu:</strong> ${getLocalizedOrderStatus()}
             </td>
             <td style="width: fit-content; white-space: nowrap;">
-              <strong>${shopName}</strong><br>
-              ${shopPhone ? `<strong>Tel:</strong>${shopPhone}` : ""}
+              <strong>${escapeHtml(shopName)}</strong><br>
+              ${shopPhone ? `<strong>Tel:</strong>${escapeHtml(shopPhone)}` : ""}
             </td>
             <td style="width: auto;">
-              <div style="white-space: nowrap;"><strong>${cust?.name || "-"}</strong></div>
-              ${cust?.address ? `<strong>Adres:</strong> ${cust.address}, ${cust.city || ""} ${cust.country || ""}<br>` : ""}
-              ${cust?.phone ? `<div style="white-space: nowrap;"><strong>Tel:</strong> ${cust.phone}</div>` : ""}
+              <div style="white-space: nowrap;"><strong>${escapeHtml(cust?.name || '-')}</strong></div>
+              ${cust?.address ? `<strong>Adres:</strong> ${escapeHtml(cust.address)}, ${escapeHtml(cust.city || '')} ${escapeHtml(cust.country || '')}<br>` : ""}
+              ${cust?.phone ? `<div style="white-space: nowrap;"><strong>Tel:</strong> ${escapeHtml(cust.phone)}</div>` : ""}
             </td>
           </tr>
         </tbody>

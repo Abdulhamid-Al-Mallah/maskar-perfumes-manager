@@ -19,7 +19,6 @@ window.render_customers = async function() {
   APP.orders = await window.api.getOrders() || [];
   const pg = document.getElementById('page-customers');
   const modals = document.getElementById('modalContainer');
-  const cur = APP.settings.defaultCurrency || 'USD';
 
   let filtered = APP.customers.filter(c => {
     if (!_custSearch) return true;
@@ -76,9 +75,9 @@ window.render_customers = async function() {
           const custOrders = APP.orders.filter(o => o.customerId === c.id);
           const spent = custOrders.reduce((s,o) => s + (parseFloat(o.total)||0), 0);
           return `<tr>
-            <td class="fw-700">${c.name}</td>
-            <td>${c.phone||'-'}</td>
-            <td class="text-muted">${c.city||'-'}</td>
+            <td class="fw-700">${escapeHtml(c.name)}</td>
+            <td>${escapeHtml(c.phone||'-')}</td>
+            <td class="text-muted">${escapeHtml(c.city||'-')}</td>
             <td>${custOrders.length}</td>
             <td class="text-gold">${fmt(spent, 'USD')}</td>
             <td><div class="table-actions">
@@ -146,7 +145,9 @@ window.openCustModal = function(id) {
 
 window.saveCust = async function() {
   const id = document.getElementById('cmId').value;
+  const generatedId = id || uid();
   const data = {
+    id: generatedId,
     name: document.getElementById('cmName').value.trim(),
     phone: document.getElementById('cmPhone').value.trim(),
     email: document.getElementById('cmEmail').value.trim(),
@@ -156,9 +157,28 @@ window.saveCust = async function() {
   };
   if (!data.name) return showToast('Name required', 'error');
   let res;
-  if (id) { data.id = id; res = await window.api.updateCustomer(data); }
+  if (id) { res = await window.api.updateCustomer(data); }
   else { res = await window.api.createCustomer(data); }
-  if (res.success) { closeModal('custModal'); showToast('Customer saved'); render_customers(); }
+  if (res.success) {
+    closeModal('custModal');
+    showToast('Customer saved');
+    
+    // If orderModal is active, set selection
+    const orderModal = document.getElementById('orderModal');
+    if (orderModal && orderModal.classList.contains('active')) {
+      const omCust = document.getElementById('omCust');
+      const omCustSearch = document.getElementById('omCustSearch');
+      if (omCust && omCustSearch) {
+        omCust.value = generatedId;
+        omCustSearch.value = data.name + (data.phone ? ` (${data.phone})` : '');
+      }
+    }
+    
+    await loadAllData();
+    if (APP.currentPage === 'customers') {
+      render_customers();
+    }
+  }
   else showToast(res.error, 'error');
 };
 
@@ -175,7 +195,6 @@ window.showCustOrders = function(custId) {
     _custOrdersCustId = custId;
     _custOrdersPage = 1;
   }
-  const cur = APP.settings.defaultCurrency || 'USD';
   const orders = APP.orders.filter(o => o.customerId === custId);
   const el = document.getElementById('custOrdersList');
   if (!orders.length) { el.innerHTML = `<p class="empty-state">${t('noData')}</p>`; }
@@ -184,7 +203,7 @@ window.showCustOrders = function(custId) {
     _custOrdersPage = pgData.page;
 
     el.innerHTML = `<table class="data-table"><thead><tr><th>#</th><th>${t('date')}</th><th>${t('total')}</th><th>${t('status')}</th></tr></thead><tbody>
-      ${pgData.items.map(o => `<tr><td class="fw-700">${o.orderNumber||'-'}</td><td class="text-muted">${fmtDate(o.createdAt)}</td><td class="text-gold">${fmt(o.total, 'USD')}</td><td><span class="badge badge-${o.status}">${o.status}</span></td></tr>`).join('')}
+      ${pgData.items.map(o => `<tr><td class="fw-700">${escapeHtml(o.orderNumber||'-')}</td><td class="text-muted">${fmtDate(o.createdAt)}</td><td class="text-gold">${fmt(o.total, 'USD')}</td><td><span class="badge badge-${o.status}">${o.status}</span></td></tr>`).join('')}
     </tbody></table>
     ${renderPagination(pgData)}`;
 

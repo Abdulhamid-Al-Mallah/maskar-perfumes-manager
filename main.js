@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { MongoClient } = require('mongodb');
 const bcrypt = require('bcryptjs');
-require('dotenv').config();
+
 
 let mainWindow;
 let mongoClient = null;
@@ -200,7 +200,7 @@ app.whenReady().then(() => {
       submenu: [
         { label: 'Reload', role: 'reload' },
         { label: 'Force Reload', role: 'forceReload' },
-        { label: 'Dev Tools', role: 'toggleDevTools' },
+        ...(!app.isPackaged ? [{ label: 'Dev Tools', role: 'toggleDevTools' }] : []),
         { type: 'separator' },
         { label: 'Zoom In', role: 'zoomIn' },
         { label: 'Zoom Out', role: 'zoomOut' },
@@ -253,6 +253,13 @@ ipcMain.handle('auth:checkSetup', async () => {
 });
 
 ipcMain.handle('auth:setup', async (_, { uri, adminUser, adminPass }) => {
+  if (!adminUser || adminUser.trim().length === 0) {
+    return { success: false, error: 'Admin username is required' };
+  }
+  if (!adminPass || adminPass.length < 6) {
+    return { success: false, error: 'Password must be at least 6 characters' };
+  }
+
   const conn = await connectToMongo(uri);
   if (!conn.success) {
     return { success: false, error: `Could not connect to database: ${conn.error}` };
@@ -416,6 +423,7 @@ ipcMain.handle('db:orders:create', async (_, order) => {
       const products = await db.collection('products').find({ id: { $in: productIds } }).toArray();
 
       for (const item of order.items) {
+        if (item.productId === 'CUSTOM') continue;
         const prod = products.find(p => p.id === item.productId);
         if (prod) {
           const available = prod.stock || 0;
@@ -427,6 +435,7 @@ ipcMain.handle('db:orders:create', async (_, order) => {
       }
 
       for (const item of order.items) {
+        if (item.productId === 'CUSTOM') continue;
         await db.collection('products').updateOne(
           { id: item.productId },
           { $inc: { stock: -(item.quantity || 0) } }
@@ -490,6 +499,7 @@ ipcMain.handle('db:orders:update', async (_, updated) => {
 
     if (oldOrder.items && Array.isArray(oldOrder.items)) {
       for (const item of oldOrder.items) {
+        if (item.productId === 'CUSTOM') continue;
         await db.collection('products').updateOne(
           { id: item.productId },
           { $inc: { stock: (item.quantity || 0) } }
@@ -500,6 +510,7 @@ ipcMain.handle('db:orders:update', async (_, updated) => {
     }
     if (updated.items && Array.isArray(updated.items)) {
       for (const item of updated.items) {
+        if (item.productId === 'CUSTOM') continue;
         await db.collection('products').updateOne(
           { id: item.productId },
           { $inc: { stock: -(item.quantity || 0) } }
@@ -804,8 +815,13 @@ ipcMain.handle('import:data', async () => {
     for (const entry of zipEntries) {
       const name = entry.entryName.replace('.json', '');
       if (collections.includes(name)) {
-        const jsonContent = entry.getData().toString('utf8');
-        const data = JSON.parse(jsonContent);
+        let data;
+        try {
+          const jsonContent = entry.getData().toString('utf8');
+          data = JSON.parse(jsonContent);
+        } catch (parseErr) {
+          return { success: false, error: `Invalid JSON in backup file: ${name}.json` };
+        }
 
         await db.collection(name).deleteMany({});
 

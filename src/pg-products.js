@@ -49,7 +49,6 @@ window.render_products = async function() {
 
   const pgData = paginate(filtered, _prodPage);
   _prodPage = pgData.page;
-  const cur = APP.settings.defaultCurrency || 'USD';
 
   pg.innerHTML = `
     <div class="page-header">
@@ -73,8 +72,8 @@ window.render_products = async function() {
           <th class="text-right">${t('actions')}</th>
         </tr></thead><tbody>
         ${pgData.items.length ? pgData.items.map(p => `<tr>
-          <td class="text-muted">${p.sku||'-'}</td>
-          <td class="fw-700">${getProductName(p)}</td>
+          <td class="text-muted">${escapeHtml(p.sku||'-')}</td>
+          <td class="fw-700">${escapeHtml(getProductName(p))}</td>
           <td class="text-gold">${fmt(p.price, 'USD')}</td>
           <td>${p.stock||0}</td>
           <td><span class="badge ${p.published?'badge-delivered':'badge-cancelled'}">${p.published?'Active':'Draft'}</span></td>
@@ -125,6 +124,7 @@ window.render_products = async function() {
       `<button class="btn btn-outline" onclick="closeModal('productModal')">${t('cancel')}</button>
        <button class="btn btn-gold" onclick="saveProduct()">${t('save')}</button>`, 'lg'));
   }
+  if (typeof window.updateSystemAlerts === 'function') window.updateSystemAlerts();
 };
 
 window.updateProductModalPrice = function() {
@@ -144,17 +144,7 @@ window.openProductModal = function(id) {
   document.getElementById('pmAdditional').value = p?.additional || '0';
   
   // Calculate monthly fee share for this product
-  const recurringExpenses = APP.expenses.filter(e => e.recurring === true || e.recurring === 'true');
-  const totalRecurringUSD = recurringExpenses.reduce((s, e) => {
-    const amt = parseFloat(e.amount) || 0;
-    const eCur = e.currency || 'USD';
-    if (eCur === 'USD') return s + amt;
-    const currObj = (APP.settings.currencies || []).find(c => c.code === eCur);
-    const rate = currObj ? currObj.rate : 1;
-    return s + (amt / rate);
-  }, 0);
-  const estSales = parseInt(APP.settings.estimatedMonthlySales) || 1000;
-  const monthlyFeeShare = totalRecurringUSD / (estSales || 1);
+  const monthlyFeeShare = calcMonthlyFeePerProduct();
   
   document.getElementById('pmMonthlyFee').value = monthlyFeeShare.toFixed(3);
   document.getElementById('pmStock').value = p?.stock || 0;
@@ -217,7 +207,7 @@ window.saveProduct = async function() {
 
 window.deleteProduct = function(id) {
   const p = APP.products.find(x => x.id === id);
-  confirmAction(`Delete "${getProductName(p)}"?`, async () => {
+  confirmAction(`Delete "${escapeHtml(getProductName(p))}"?`, async () => {
     const res = await window.api.deleteProduct(id);
     if (res.success) { showToast('Product deleted'); render_products(); }
     else showToast(res.error, 'error');

@@ -19,14 +19,22 @@ window.render_dashboard = async function() {
   const salesMap = {};
   orders.forEach(o => {
     if (o.items) o.items.forEach(it => {
-      if (!salesMap[it.productId]) salesMap[it.productId] = { qty: 0, rev: 0 };
-      salesMap[it.productId].qty += it.quantity || 0;
-      salesMap[it.productId].rev += (it.quantity || 0) * (it.price || 0);
+      const key = it.productId === 'CUSTOM' ? `CUSTOM_${it.customName || 'Custom Item'}` : it.productId;
+      if (!salesMap[key]) {
+        salesMap[key] = { qty: 0, rev: 0, name: '', isCustom: false };
+      }
+      salesMap[key].qty += it.quantity || 0;
+      salesMap[key].rev += (it.quantity || 0) * (it.price || 0);
+      if (it.productId === 'CUSTOM') {
+        salesMap[key].name = it.customName || 'Custom Item';
+        salesMap[key].isCustom = true;
+      } else {
+        const p = products.find(prod => prod.id === it.productId);
+        salesMap[key].name = p ? getProductName(p) : 'Unknown Product';
+      }
     });
   });
-  const topSellers = Object.entries(salesMap)
-    .map(([pid, d]) => ({ product: products.find(p => p.id === pid), ...d }))
-    .filter(x => x.product)
+  const topSellers = Object.values(salesMap)
     .sort((a, b) => b.qty - a.qty)
     .slice(0, 5);
 
@@ -37,21 +45,17 @@ window.render_dashboard = async function() {
   const totalCogs = delivered.reduce((s, o) => {
     if (!o.items) return s;
     return s + o.items.reduce((ss, it) => {
+      if (it.productId === 'CUSTOM') {
+        return ss + ((it.customCogs || 0) * (it.quantity || 0));
+      }
       const prod = products.find(p => p.id === it.productId);
-      return ss + ((prod?.costOfGoodsSold || 0) * (it.quantity || 0));
+      const cogsPerUnit = (prod?.costOfGoodsSold || 0) + (prod?.additional || 0);
+      return ss + (cogsPerUnit * (it.quantity || 0));
     }, 0);
   }, 0);
-  const totalExpenses = expenses.reduce((s, e) => {
-    const amt = parseFloat(e.amount) || 0;
-    const eCur = e.currency || 'USD';
-    if (eCur === 'USD') return s + amt;
-    const currObj = (APP.settings.currencies || []).find(c => c.code === eCur);
-    const rate = currObj ? currObj.rate : 1;
-    return s + (amt / rate);
-  }, 0);
+  const totalExpenses = expenses.reduce((s, e) => s + convertToUSD(e.amount, e.currency), 0);
   const grossProfit = revenue - totalCogs;
   const netProfit = grossProfit - totalExpenses;
-  const cur = APP.settings.defaultCurrency || 'USD';
 
   pg.innerHTML = `
     <div class="page-header"><h1>${t('dashboard','nav')}</h1></div>
@@ -68,14 +72,14 @@ window.render_dashboard = async function() {
       <div class="card">
         <div class="card-title">${t('Top Sellers','dashboard')}</div>
         <table class="data-table"><thead><tr><th>${t('name')}</th><th>${t('qty')}</th><th>${t('total')}</th></tr></thead>
-        <tbody>${topSellers.length ? topSellers.map(s => `<tr><td class="fw-700">${getProductName(s.product)}</td><td>${s.qty}</td><td class="text-gold">${fmt(s.rev, 'USD')}</td></tr>`).join('') : `<tr><td colspan="3" class="empty-state">${t('noData')}</td></tr>`}</tbody></table>
+        <tbody>${topSellers.length ? topSellers.map(s => `<tr><td class="fw-700">${escapeHtml(s.name)}${s.isCustom ? ' <span class="badge badge-low" style="padding: 2px 6px; font-size: 0.65rem; margin-left: 6px; vertical-align: middle;">Custom</span>' : ''}</td><td>${s.qty}</td><td class="text-gold">${fmt(s.rev, 'USD')}</td></tr>`).join('') : `<tr><td colspan="3" class="empty-state">${t('noData')}</td></tr>`}</tbody></table>
       </div>
       <div class="card">    
         <div class="card-title">${t('Recent Orders','dashboard')}</div>
         <table class="data-table"><thead><tr><th>${t('orderNo','order')}</th><th>${t('customer')}</th><th>${t('total')}</th><th>${t('status')}</th></tr></thead>
         <tbody>${recent.length ? recent.map(o => {
           const cust = APP.customers.find(c => c.id === o.customerId);
-          return `<tr><td class="fw-700">${o.orderNumber||'-'}</td><td>${cust?.name||'-'}</td><td class="text-gold">${fmt(o.total, 'USD')}</td><td><span class="badge badge-${o.status}">${t(o.status,'order')}</span></td></tr>`;
+          return `<tr><td class="fw-700">${escapeHtml(o.orderNumber||'-')}</td><td>${escapeHtml(cust?.name||'-')}</td><td class="text-gold">${fmt(o.total, 'USD')}</td><td><span class="badge badge-${o.status}">${t(o.status,'order')}</span></td></tr>`;
         }).join('') : `<tr><td colspan="4" class="empty-state">${t('noData')}</td></tr>`}</tbody></table>
       </div>
       <div class="card dash-grid-full">

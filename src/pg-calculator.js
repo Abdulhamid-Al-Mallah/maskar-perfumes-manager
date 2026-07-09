@@ -48,6 +48,7 @@ window.render_calculator = async function() {
       `<button class="btn btn-outline" onclick="closeModal('matModal')">${t('cancel')}</button>
        <button class="btn btn-gold" onclick="saveMat()">${t('save')}</button>`));
   }
+  if (typeof window.updateSystemAlerts === 'function') window.updateSystemAlerts();
 };
 
 window.toggleMatSort = function(col) {
@@ -146,13 +147,14 @@ function renderMaterialsTab() {
           <th class="text-right">${t('actions')}</th>
         </tr></thead><tbody>
         ${pgData.items.length ? pgData.items.map(m => `<tr>
-          <td class="fw-700">${m.name}</td><td>${formatCategory(m.category)}</td>
+          <td class="fw-700">${escapeHtml(m.name)}</td><td>${formatCategory(m.category)}</td>
           <td class="text-gold">${m.trackStock !== false ? (m.stock !== undefined ? m.stock : 0) : '∞'}</td>
           <td>${m.unitType||'-'}</td>
-          <td class="text-gold">$${(m.unitCost||0).toFixed(3)}</td><td class="text-muted">${m.supplier||'-'}</td>
+          <td class="text-gold">$${(m.unitCost||0).toFixed(3)}</td><td class="text-muted">${escapeHtml(m.supplier||'-')}</td>
           <td><div class="table-actions">
-            <button class="btn-icon-only edit" onclick="openMatModal('${m.id}')">${ICONS.edit}</button>
-            <button class="btn-icon-only delete" onclick="deleteMat('${m.id}')">${ICONS.trash}</button>
+            <button class="btn-icon-only edit" onclick="openMatModal('${m.id}')" title="Edit">${ICONS.edit}</button>
+            <button class="btn-icon-only edit" onclick="window.duplicateMaterial('${m.id}')" title="Duplicate">${ICONS.copy}</button>
+            <button class="btn-icon-only delete" onclick="deleteMat('${m.id}')" title="Delete">${ICONS.trash}</button>
           </div></td>
         </tr>`).join('') : `<tr><td colspan="7" class="empty-state">${t('noData')}</td></tr>`}
         </tbody></table>
@@ -206,6 +208,26 @@ window.toggleNewFormulaMode = function(isNew) {
   renderFormulaTab();
 };
 
+window.duplicateCurrentFormula = function() {
+  const prod = APP.products.find(p => p.id === _formulaProductId);
+  if (!prod) return showToast('No product selected', 'error');
+
+  // Deep clone current rows with new generated IDs
+  _formulaRows = _formulaRows.map(r => ({
+    id: uid(),
+    materialId: r.materialId,
+    quantity: r.quantity,
+    unitCostSnapshot: r.unitCostSnapshot
+  }));
+
+  _newFormulaProductName = getProductName(prod) + ' Copy';
+  _isNewFormulaMode = true;
+  _formulaProductId = '';
+
+  renderFormulaTab();
+  showToast('Formula copied! Modify name and save as a new product.', 'info');
+};
+
 function renderFormulaTab() {
   const el = document.getElementById('calcContent');
 
@@ -215,9 +237,10 @@ function renderFormulaTab() {
       <div class="flex gap-10">
         <select id="formulaProduct" style="max-width:400px">
           <option value="">-- Choose --</option>
-          ${APP.products.map(p => `<option value="${p.id}" ${p.id===_formulaProductId?'selected':''}>${getProductName(p)}</option>`).join('')}
+          ${APP.products.map(p => `<option value="${p.id}" ${p.id===_formulaProductId?'selected':''}>${escapeHtml(getProductName(p))}</option>`).join('')}
         </select>
         <button class="btn btn-outline btn-sm" onclick="toggleNewFormulaMode(true)">+ Create New Product</button>
+        <button class="btn btn-outline btn-sm" id="formulaDuplicateBtn" style="display: ${_formulaProductId ? 'inline-block' : 'none'};" onclick="window.duplicateCurrentFormula()">${ICONS.copy} Duplicate</button>
       </div>
     </div>
   `;
@@ -226,7 +249,7 @@ function renderFormulaTab() {
     <div class="form-group mb-16" id="formulaNewProductGroup" style="${_isNewFormulaMode ? '' : 'display:none'}">
       <label>New Formula / Product Name</label>
       <div class="flex gap-10">
-        <input type="text" id="formulaNewProductName" placeholder="Enter Product Name..." value="${_newFormulaProductName || ''}" style="max-width:400px">
+        <input type="text" id="formulaNewProductName" placeholder="Enter Product Name..." value="${escapeHtml(_newFormulaProductName || '')}" style="max-width:400px">
         <button class="btn btn-outline btn-sm" onclick="toggleNewFormulaMode(false)">Choose Existing</button>
       </div>
     </div>
@@ -252,11 +275,14 @@ function renderFormulaTab() {
   if (selectEl) {
     selectEl.addEventListener('change', async e => {
       _formulaProductId = e.target.value;
+      const dupBtn = document.getElementById('formulaDuplicateBtn');
       if (_formulaProductId) {
         _formulaRows = await window.api.getFormulas(_formulaProductId) || [];
         renderFormulaEditor();
+        if (dupBtn) dupBtn.style.display = 'inline-block';
       } else {
         document.getElementById('formulaEditor').innerHTML = '';
+        if (dupBtn) dupBtn.style.display = 'none';
       }
     });
   }
@@ -292,7 +318,7 @@ function renderFormulaEditor() {
             ${DRAG_ICON}
           </div>
           <div class="search-select-container" style="position: relative; flex: 2; min-width: 150px;">
-            <input type="text" class="fr-mat-search" data-i="${i}" placeholder="Search material..." value="${mat ? `${mat.name} (${mat.unitType})` : ''}" autocomplete="off" style="width: 100%;">
+            <input type="text" class="fr-mat-search" data-i="${i}" placeholder="Search material..." value="${mat ? `${escapeHtml(mat.name)} (${mat.unitType})` : ''}" autocomplete="off" style="width: 100%;">
             <div class="search-select-dropdown fr-mat-dropdown" id="fr-mat-drop-${i}" style="display: none;"></div>
           </div>
           <input type="number" class="fr-qty" data-i="${i}" value="${r.quantity||0}" step="0.01" placeholder="Qty">
@@ -324,7 +350,7 @@ function renderFormulaEditor() {
 
     dropdownEl.innerHTML = filtered.map(m => `
       <div class="search-select-item" data-id="${m.id}" style="padding: 10px 12px; cursor: pointer; display: flex; justify-content: space-between; font-size: 0.85rem; border-bottom: 1px solid var(--border);">
-        <span class="name" style="font-weight: 600; color: var(--text-primary);">${m.name}</span>
+        <span class="name" style="font-weight: 600; color: var(--text-primary);">${escapeHtml(m.name)}</span>
         <span class="text-muted" style="font-size: 0.8rem;">${formatCategory(m.category)} (${m.unitType})</span>
       </div>
     `).join('');
@@ -470,6 +496,12 @@ window.toggleMatStockInput = function() {
 
 window.openMatModal = function(id) {
   const m = id ? APP.materials.find(x => x.id === id) : null;
+  
+  const titleEl = document.querySelector("#matModal .modal-header h2");
+  if (titleEl) {
+    titleEl.textContent = m ? 'Edit Material' : 'Add Material';
+  }
+
   document.getElementById('mmId').value = m?.id || '';
   document.getElementById('mmName').value = m?.name || '';
   document.getElementById('mmCat').value = m?.category || 'perfume_oil';
@@ -483,6 +515,32 @@ window.openMatModal = function(id) {
   
   document.getElementById('mmSupplier').value = m?.supplier || '';
   document.getElementById('mmNotes').value = m?.notes || '';
+  openModal('matModal');
+};
+
+window.duplicateMaterial = function(id) {
+  const m = APP.materials.find(x => x.id === id);
+  if (!m) return showToast('Material not found', 'error');
+
+  const titleEl = document.querySelector("#matModal .modal-header h2");
+  if (titleEl) {
+    titleEl.textContent = 'Duplicate Material';
+  }
+
+  document.getElementById('mmId').value = '';
+  document.getElementById('mmName').value = m.name + ' Copy';
+  document.getElementById('mmCat').value = m.category || 'perfume_oil';
+  document.getElementById('mmUnit').value = m.unitType || 'ml';
+  document.getElementById('mmCost').value = m.unitCost || '';
+  
+  const track = m.trackStock !== false;
+  document.getElementById('mmTrackStock').checked = track;
+  document.getElementById('mmStock').value = m.stock !== undefined ? m.stock : '0';
+  document.getElementById('mmStockGroup').style.display = track ? 'block' : 'none';
+  
+  document.getElementById('mmSupplier').value = m.supplier || '';
+  document.getElementById('mmNotes').value = m.notes || '';
+  
   openModal('matModal');
 };
 

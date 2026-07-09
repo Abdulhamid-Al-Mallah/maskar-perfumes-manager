@@ -858,4 +858,23 @@ input[type="checkbox"] {
   background-color: var(--gold);
 }
 
+/* ─── Clear Input Wrapper & Button ─── */
+.clear-input-wrapper {
+  display: block;
+  width: 100%;
+}
+.clear-input-wrapper input {
+  padding-right: 32px !important;
+}
+.clear-input-btn {
+  transition: color 0.15s ease, opacity 0.15s ease;
+  font-family: inherit;
+  font-weight: bold;
+  line-height: 1;
+}
+.clear-input-btn:hover {
+  color: var(--gold) !important;
+}
+
+
 

@@ -22,15 +22,7 @@ window.render_accounting = async function() {
   const cur = APP.settings.defaultCurrency || 'USD';
 
   // Calculate recurring monthly expenses in USD
-  const recurringExpenses = APP.expenses.filter(e => e.recurring === true || e.recurring === 'true');
-  const totalRecurringUSD = recurringExpenses.reduce((s, e) => {
-    const amt = parseFloat(e.amount) || 0;
-    const eCur = e.currency || 'USD';
-    if (eCur === 'USD') return s + amt;
-    const currObj = (APP.settings.currencies || []).find(c => c.code === eCur);
-    const rate = currObj ? currObj.rate : 1;
-    return s + (amt / rate);
-  }, 0);
+  const totalRecurringUSD = APP.expenses.filter(e => e.recurring === true || e.recurring === 'true').reduce((s, e) => s + convertToUSD(e.amount, e.currency), 0);
   const estSales = parseInt(APP.settings.estimatedMonthlySales) || 1000;
   const monthlyFeePerProduct = totalRecurringUSD / (estSales || 1);
 
@@ -41,7 +33,14 @@ window.render_accounting = async function() {
   if (_accountingMonth) {
     filteredExpenses = filteredExpenses.filter(e => {
       const d = e.date || e.createdAt;
-      return d && d.startsWith(_accountingMonth);
+      if (!d) return false;
+      const isRecurring = e.recurring === true || e.recurring === 'true';
+      const expMonth = d.substring(0, 7);
+      if (isRecurring) {
+        return expMonth <= _accountingMonth;
+      } else {
+        return expMonth === _accountingMonth;
+      }
     });
     filteredOrders = APP.orders.filter(o => {
       const d = o.createdAt || o.date;
@@ -71,18 +70,15 @@ window.render_accounting = async function() {
   const delivered = filteredOrders.filter(o => o.status === 'delivered');
   const revenue = delivered.reduce((s,o) => s + (parseFloat(o.total)||0), 0);
   const cogs = delivered.reduce((s,o) => s + (o.items||[]).reduce((ss,it) => {
+    if (it.productId === 'CUSTOM') {
+      return ss + ((it.customCogs || 0) * (it.quantity || 0));
+    }
     const p = APP.products.find(x => x.id === it.productId);
-    return ss + ((p?.costOfGoodsSold||0) * (it.quantity||0));
+    const cogsPerUnit = (p?.costOfGoodsSold || 0) + (p?.additional || 0);
+    return ss + (cogsPerUnit * (it.quantity || 0));
   }, 0), 0);
 
-  const totalExp = filteredExpenses.reduce((s,e) => {
-    const amt = parseFloat(e.amount) || 0;
-    const eCur = e.currency || 'USD';
-    if (eCur === 'USD') return s + amt;
-    const currObj = (APP.settings.currencies || []).find(c => c.code === eCur);
-    const rate = currObj ? currObj.rate : 1;
-    return s + (amt / rate);
-  }, 0);
+  const totalExp = filteredExpenses.reduce((s, e) => s + convertToUSD(e.amount, e.currency), 0);
 
   pg.innerHTML = `
     <div class="page-header">
@@ -150,7 +146,7 @@ window.render_accounting = async function() {
           <td class="text-muted">${fmtDate(e.date||e.createdAt)}</td>
           <td class="fw-700">${e.category||'-'}</td>
           <td class="text-gold">${fmt(e.amount,e.currency||cur)}</td>
-          <td>${e.notes||'-'}</td>
+          <td>${escapeHtml(e.notes||'-')}</td>
           <td>${(e.recurring === true || e.recurring === 'true') ? '<span class="badge badge-processing">Monthly</span>' : '-'}</td>
           <td><div class="table-actions">
             <button class="btn-icon-only edit" onclick="openExpModal('${e.id}')">${ICONS.edit}</button>
