@@ -1,6 +1,5 @@
 /* pg-accounting.js */
 let _expPage = 1;
-let _accountingMonth = '';
 let _expSortBy = 'date_desc';
 
 window.toggleExpSort = function(col) {
@@ -30,72 +29,67 @@ window.render_accounting = async function() {
   let filteredExpenses = [...APP.expenses];
   let filteredOrders = APP.orders;
 
-  if (_accountingMonth) {
+  let monthVal = APP.currentMonthFilter === 'ALL' ? '' : APP.currentMonthFilter;
+
+  if (monthVal) {
     filteredExpenses = filteredExpenses.filter(e => {
       const d = e.date || e.createdAt;
       if (!d) return false;
       const isRecurring = e.recurring === true || e.recurring === 'true';
       const expMonth = d.substring(0, 7);
       if (isRecurring) {
-        return expMonth <= _accountingMonth;
+        return expMonth <= monthVal;
       } else {
-        return expMonth === _accountingMonth;
+        return expMonth === monthVal;
       }
     });
     filteredOrders = APP.orders.filter(o => {
       const d = o.createdAt || o.date;
-      return d && d.startsWith(_accountingMonth);
+      return d && d.startsWith(monthVal);
     });
   }
 
-  // Sorting
+  // P&L Math
+  const delivered = filteredOrders.filter(o => o.status === 'delivered');
+  const revenue = delivered.reduce((s, o) => s + (parseFloat(o.total) || 0), 0);
+  const cogs = delivered.reduce((s, o) => {
+    if (!o.items) return s;
+    return s + o.items.reduce((ss, it) => {
+      if (it.productId === 'CUSTOM') {
+        return ss + ((it.customCogs || 0) * (it.quantity || 0));
+      }
+      const prod = APP.products.find(p => p.id === it.productId);
+      const cogsPerUnit = (prod?.costOfGoodsSold || 0) + (prod?.additional || 0);
+      return ss + (cogsPerUnit * (it.quantity || 0));
+    }, 0);
+  }, 0);
+
+  const totalExp = filteredExpenses.reduce((s, e) => s + convertToUSD(e.amount, e.currency), 0);
+
+  // Sort expenses
   if (_expSortBy === 'date_desc') {
     filteredExpenses.sort((a, b) => new Date(b.date || b.createdAt || 0) - new Date(a.date || a.createdAt || 0));
   } else if (_expSortBy === 'date_asc') {
     filteredExpenses.sort((a, b) => new Date(a.date || a.createdAt || 0) - new Date(b.date || b.createdAt || 0));
-  } else if (_expSortBy === 'amount_desc') {
-    filteredExpenses.sort((a, b) => (parseFloat(b.amount) || 0) - (parseFloat(a.amount) || 0));
-  } else if (_expSortBy === 'amount_asc') {
-    filteredExpenses.sort((a, b) => (parseFloat(a.amount) || 0) - (parseFloat(b.amount) || 0));
-  } else if (_expSortBy === 'cat_asc') {
-    filteredExpenses.sort((a, b) => (a.category || '').localeCompare(b.category || ''));
   } else if (_expSortBy === 'cat_desc') {
     filteredExpenses.sort((a, b) => (b.category || '').localeCompare(a.category || ''));
+  } else if (_expSortBy === 'cat_asc') {
+    filteredExpenses.sort((a, b) => (a.category || '').localeCompare(b.category || ''));
+  } else if (_expSortBy === 'amount_desc') {
+    filteredExpenses.sort((a, b) => convertToUSD(b.amount, b.currency) - convertToUSD(a.amount, a.currency));
+  } else if (_expSortBy === 'amount_asc') {
+    filteredExpenses.sort((a, b) => convertToUSD(a.amount, a.currency) - convertToUSD(b.amount, b.currency));
   }
 
   const pgData = paginate(filteredExpenses, _expPage);
   _expPage = pgData.page;
 
-  // P&L Calculation
-  const delivered = filteredOrders.filter(o => o.status === 'delivered');
-  const revenue = delivered.reduce((s,o) => s + (parseFloat(o.total)||0), 0);
-  const cogs = delivered.reduce((s,o) => s + (o.items||[]).reduce((ss,it) => {
-    if (it.productId === 'CUSTOM') {
-      return ss + ((it.customCogs || 0) * (it.quantity || 0));
-    }
-    const p = APP.products.find(x => x.id === it.productId);
-    const cogsPerUnit = (p?.costOfGoodsSold || 0) + (p?.additional || 0);
-    return ss + (cogsPerUnit * (it.quantity || 0));
-  }, 0), 0);
-
-  const totalExp = filteredExpenses.reduce((s, e) => s + convertToUSD(e.amount, e.currency), 0);
-
   pg.innerHTML = `
-    <div class="page-header">
+    <div class="page-header" style="display: flex; justify-content: space-between; align-items: center;">
       <h1>${t('accounting','nav')}</h1>
-      <button class="btn btn-gold" onclick="openExpModal()">${ICONS.plus} ${t('add')} Expense</button>
-    </div>
-
-    <!-- Month Filter Card -->
-    <div class="card mb-16">
-      <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));">
-        <div class="form-group">
-          <label>Filter P&L by Month</label>
-          <div class="flex gap-10">
-            <input type="month" id="accountingMonthFilter" value="${_accountingMonth || ''}">
-            ${_accountingMonth ? `<button class="btn btn-outline btn-sm" onclick="window.clearAccountingMonthFilter()">Clear</button>` : ''}
-          </div>
-        </div>
+      <div style="display: flex; gap: 10px; align-items: center;">
+        <button class="btn btn-gold" onclick="openExpModal()">${ICONS.plus} ${t('add')} Expense</button>
+        ${renderMonthPickerHtml()}
       </div>
     </div>
 
@@ -120,7 +114,7 @@ window.render_accounting = async function() {
     </div>
 
     <div class="card mb-16">
-      <div class="card-title">${t('pnl','dashboard')} ${_accountingMonth ? `(${_accountingMonth})` : '(All Time)'}</div>
+      <div class="card-title">${t('pnl','dashboard')} ${monthVal ? `(${monthVal})` : '(All Time)'}</div>
       <div class="totals-block">
         <div class="total-row"><span>Revenue</span><span class="text-gold fw-700">${fmt(revenue,'USD')}</span></div>
         <div class="total-row"><span>COGS</span><span class="text-error">${fmt(cogs,'USD')}</span></div>
@@ -131,7 +125,7 @@ window.render_accounting = async function() {
     </div>
     <div class="card">
       <div class="flex-between mb-16" style="flex-wrap: wrap; gap: 12px;">
-        <div class="card-title" style="margin:0">Expenses ${_accountingMonth ? `(${_accountingMonth})` : ''}</div>
+        <div class="card-title" style="margin:0">Expenses ${monthVal ? `(${monthVal})` : ''}</div>
       </div>
       <div class="table-container">
         <table class="data-table"><thead><tr>
@@ -143,10 +137,10 @@ window.render_accounting = async function() {
           <th class="text-right">${t('actions')}</th>
         </tr></thead><tbody>
         ${pgData.items.length ? pgData.items.map(e => `<tr>
-          <td class="text-muted">${fmtDate(e.date||e.createdAt)}</td>
-          <td class="fw-700">${e.category||'-'}</td>
-          <td class="text-gold">${fmt(e.amount,e.currency||cur)}</td>
-          <td>${escapeHtml(e.notes||'-')}</td>
+          <td>${fmtDate(e.date)}</td>
+          <td>${formatCategory(e.category)}</td>
+          <td class="text-gold fw-700">${fmt(e.amount, e.currency)}</td>
+          <td>${escapeHtml(e.notes || '')}</td>
           <td>${(e.recurring === true || e.recurring === 'true') ? '<span class="badge badge-processing">Monthly</span>' : '-'}</td>
           <td><div class="table-actions">
             <button class="btn-icon-only edit" onclick="openExpModal('${e.id}')">${ICONS.edit}</button>
@@ -160,15 +154,9 @@ window.render_accounting = async function() {
 
   pg.querySelectorAll('.page-btn[data-p]').forEach(b => b.addEventListener('click', () => { _expPage = parseInt(b.dataset.p); render_accounting(); }));
 
-  // Month filter listener
-  const monthFilter = document.getElementById('accountingMonthFilter');
-  if (monthFilter) {
-    monthFilter.addEventListener('change', e => {
-      _accountingMonth = e.target.value;
-      _expPage = 1;
-      render_accounting();
-    });
-  }
+  initMonthPicker(pg, async () => {
+    await render_accounting();
+  });
 
 
 

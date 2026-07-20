@@ -203,7 +203,7 @@ window.showCustOrders = function(custId) {
     _custOrdersPage = pgData.page;
 
     el.innerHTML = `<table class="data-table"><thead><tr><th>#</th><th>${t('date')}</th><th>${t('total')}</th><th>${t('status')}</th></tr></thead><tbody>
-      ${pgData.items.map(o => `<tr><td class="fw-700">${escapeHtml(o.orderNumber||'-')}</td><td class="text-muted">${fmtDate(o.createdAt)}</td><td class="text-gold">${fmt(o.total, 'USD')}</td><td><span class="badge badge-${o.status}">${o.status}</span></td></tr>`).join('')}
+      ${pgData.items.map(o => `<tr><td class="fw-700"><a href="#" onclick="window.viewOrderDetails('${o.id}'); return false;" style="color: var(--gold); text-decoration: underline;">${escapeHtml(o.orderNumber||'-')}</a></td><td class="text-muted">${fmtDate(o.createdAt)}</td><td class="text-gold">${fmt(o.total, 'USD')}</td><td><span class="badge badge-${o.status}">${o.status}</span></td></tr>`).join('')}
     </tbody></table>
     ${renderPagination(pgData)}`;
 

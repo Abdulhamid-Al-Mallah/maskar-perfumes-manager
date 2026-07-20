@@ -1,0 +1,705 @@
+{
+  "name": "MASKAR Telegram AI Invoice Bot",
+  "nodes": [
+    {
+      "parameters": {
+        "chatId": "={{$node[\"Resolve Order & Items\"].json.chatId}}",
+        "text": "=✅ *Order Registered!* ({{$node[\"Resolve Order & Items\"].json.orderDocument.orderNumber}})\n\n👤 *Customer:* {{$node[\"Resolve Order & Items\"].json.customerName}}\n💳 *Payment:* {{$node[\"Resolve Order & Items\"].json.orderDocument.paymentStatus.toUpperCase()}} ({{$node[\"Resolve Order & Items\"].json.orderDocument.paymentMethod.toUpperCase()}})\n📈 *Status:* {{$node[\"Resolve Order & Items\"].json.orderDocument.status.toUpperCase()}}\n\n🛒 *Items:* \n{{$node[\"Resolve Order & Items\"].json.itemsListFormatted}}\n\n--------------------------\n💵 *Subtotal:* {{$node[\"Resolve Order & Items\"].json.subtotalFormatted}}\n🚚 *Shipping:* {{$node[\"Resolve Order & Items\"].json.shippingFormatted}}\n🏷️ *Discount:* {{$node[\"Resolve Order & Items\"].json.discountFormatted}}\n💰 *Total:* {{$node[\"Resolve Order & Items\"].json.totalFormatted}}\n\n📝 *Notes:* {{$node[\"Resolve Order & Items\"].json.orderDocument.notes || 'None'}}\n\n_(Print/Download PDF anytime directly inside the MASKAR App)_",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "2ff44bdf-5ca9-44b2-8083-182db86ef0ae",
+      "name": "Send Sales Receipt",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [
+        11136,
+        1520
+      ],
+      "webhookId": "c7f8545f-988b-4af3-a47f-6df141d096a6",
+      "credentials": {
+        "telegramApi": {
+          "id": "PysLTziuBkX9pB7X",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "collection": "materials",
+        "options": {},
+        "query": "={\"id\": \"{{$json.id}}\"}"
+      },
+      "id": "657af5ce-a167-4701-b16a-c910f808d74f",
+      "name": "Update Materials Stock",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1,
+      "position": [
+        10912,
+        1520
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "fBZNzWPRDiW39jnK",
+          "name": "MongoDB account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const materials = $items(\"Get Materials\").map(i => i.json);\nconst materialId = $json.materialId;\nconst quantity = $json.quantity;\nconst material = materials.find(m => m.id === materialId);\nconst currentStock = material ? (parseFloat(material.stock) || 0) : 0;\nconst newStock = currentStock - quantity;\nreturn { id: materialId, stock: newStock };"
+      },
+      "id": "d58d1523-e7e0-48ad-8652-eb2db5199214",
+      "name": "Calc Materials Stock",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        10720,
+        1520
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const formulas = $items(\"Get Formulas\").map(item => item.json);\nconst materials = $items(\"Get Materials\").map(item => item.json);\nconst orderItems = $node[\"Resolve Order & Items\"].json.orderDocument.items;\n\nconst materialStockUpdates = [];\n\nfor (const item of orderItems) {\n  if (item.productId === \"CUSTOM\") continue;\n  \n  const productFormulas = formulas.filter(f => f.productId === item.productId);\n  \n  for (const f of productFormulas) {\n    const mat = materials.find(m => m.id === f.materialId);\n    if (mat && mat.trackStock === false) {\n      continue;\n    }\n    const qtyToAdjust = (parseFloat(f.quantity) || 0) * item.quantity;\n    materialStockUpdates.push({\n      materialId: f.materialId,\n      quantity: qtyToAdjust\n    });\n  }\n}\n\nconst aggregatedUpdates = {};\nfor (const update of materialStockUpdates) {\n  aggregatedUpdates[update.materialId] = (aggregatedUpdates[update.materialId] || 0) + update.quantity;\n}\n\nreturn Object.keys(aggregatedUpdates).map(id => ({ json: { materialId: id, quantity: aggregatedUpdates[id] } }));"
+      },
+      "id": "fc3d5fd4-49ea-4b71-8530-adc00ebf239a",
+      "name": "Calculate Materials",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        10544,
+        1520
+      ]
+    },
+    {
+      "parameters": {
+        "collection": "materials",
+        "options": {}
+      },
+      "id": "a048160c-e7fe-48d6-bc1d-79f3d8a9523f",
+      "name": "Get Materials",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1,
+      "position": [
+        10368,
+        1520
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "fBZNzWPRDiW39jnK",
+          "name": "MongoDB account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "collection": "formulas",
+        "options": {},
+        "query": "={{ '{\"productId\": {\"$in\": ' + ($node[\"Resolve Order & Items\"].json.productIds ? JSON.stringify($node[\"Resolve Order & Items\"].json.productIds) : \"[]\") + '}}' }}"
+      },
+      "id": "62441644-7825-471e-bb01-3f7d1ed6b377",
+      "name": "Get Formulas",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1,
+      "position": [
+        10192,
+        1520
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "fBZNzWPRDiW39jnK",
+          "name": "MongoDB account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "collection": "products",
+        "options": {},
+        "query": "={\"id\": \"{{$json.id}}\"}"
+      },
+      "id": "b8e723a5-a4af-4917-9665-e8f6cf32a7fc",
+      "name": "Update Product Stock",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1,
+      "position": [
+        10544,
+        1328
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "fBZNzWPRDiW39jnK",
+          "name": "MongoDB account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const products = $items(\"Get Products\").map(i => i.json);\nconst productId = $json.productId;\nconst quantity = $json.quantity;\nconst product = products.find(p => p.id === productId);\nconst currentStock = product ? (parseInt(product.stock) || 0) : 0;\nconst newStock = currentStock - quantity;\nreturn { id: productId, stock: newStock };"
+      },
+      "id": "6ed611fa-460d-486b-b39e-92b1a4f312fc",
+      "name": "Calc Product Stock",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        10368,
+        1328
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const updates = $node[\"Resolve Order & Items\"].json.productStockUpdates;\nconst aggregatedUpdates = {};\nfor (const update of updates) {\n  aggregatedUpdates[update.productId] = (aggregatedUpdates[update.productId] || 0) + update.quantity;\n}\nreturn Object.keys(aggregatedUpdates).map(id => ({ json: { productId: id, quantity: aggregatedUpdates[id] } }));"
+      },
+      "id": "36897415-a5f3-4fa1-a553-8747cbde225d",
+      "name": "Split Product Stock",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        10192,
+        1328
+      ]
+    },
+    {
+      "parameters": {
+        "collection": "orders",
+        "options": {}
+      },
+      "id": "16b76a58-d741-41a4-ae7e-ca5144b95c67",
+      "name": "Insert Order",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1,
+      "position": [
+        10000,
+        1424
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "fBZNzWPRDiW39jnK",
+          "name": "MongoDB account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{$node[\"Resolve Customer\"].json.chatId}}",
+        "text": "=⚠️ *Order Registration Failed!*\n\nReason: {{$node[\"Resolve Order & Items\"].json.stockError}}",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "c98972e9-398f-4b87-b217-e209eb0b1b2a",
+      "name": "Alert Failed Order",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [
+        10000,
+        1232
+      ],
+      "webhookId": "0136ed90-1261-49b4-8fc7-ce55cb53c76c",
+      "credentials": {
+        "telegramApi": {
+          "id": "PysLTziuBkX9pB7X",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$node[\"Resolve Order & Items\"].json.stockOk}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "bea02fb9-8a26-4681-939f-cbeb371607c7",
+      "name": "Is Stock Available?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        9808,
+        1328
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const products = $items(\"Get Products\").map(item => item.json);\nconst settings = $node[\"Get Settings\"].json;\nconst customerData = $node[\"Resolve Customer\"].json;\nconst orderData = customerData.order;\nconst customerId = customerData.customerId;\nconst chatId = customerData.chatId;\n\n// Currency Setup\nconst defaultCurrency = settings.defaultCurrency || \"USD\";\nconst currencyObj = (settings.currencies || []).find(c => c.code === defaultCurrency);\nconst rate = currencyObj ? (parseFloat(currencyObj.rate) || 1) : 1;\n\nconst resolvedItems = [];\nconst productStockUpdates = [];\nconst productIds = [];\nlet subtotalUSD = 0;\nlet stockOk = true;\nlet stockError = \"\";\n\n// Keep track of accumulated quantities to prevent stock check bypass in a single order\nconst requestedQuantities = {};\n\nfor (const item of orderData.items) {\n  const nameLower = (item.productName || \"\").toLowerCase().trim();\n  if (!nameLower) continue;\n  \n  const matchedProduct = products.find(p => {\n    const nameEn = (p.nameEn || \"\").toLowerCase().trim();\n    const nameAr = (p.nameAr || \"\").toLowerCase().trim();\n    const nameTr = (p.nameTr || \"\").toLowerCase().trim();\n    return nameEn === nameLower || nameAr === nameLower || nameTr === nameLower || \n           nameEn.includes(nameLower) || nameLower.includes(nameEn);\n  });\n\n  const quantity = parseInt(item.quantity) || 1;\n  let priceParsed = parseFloat(item.price) || 0; // extracted from text (in default currency)\n  let priceUSD = 0;\n\n  if (matchedProduct) {\n    // If no price was extracted, use the product's base price (which is in USD)\n    if (priceParsed === 0) {\n      priceUSD = parseFloat(matchedProduct.price) || 0;\n    } else {\n      // If price was parsed, it's in the default local currency, so convert to USD\n      priceUSD = priceParsed / rate;\n    }\n    \n    // Accumulate requested quantity for stock check\n    const pId = matchedProduct.id;\n    requestedQuantities[pId] = (requestedQuantities[pId] || 0) + quantity;\n    \n    const available = matchedProduct.stock || 0;\n    if (requestedQuantities[pId] > available) {\n      stockOk = false;\n      stockError = `Low stock on \"${matchedProduct.nameEn || matchedProduct.nameAr || 'Product'}\" (Only ${available} left, requested ${requestedQuantities[pId]}).`;\n      break;\n    }\n\n    const itemId = Date.now().toString() + Math.floor(Math.random() * 1000).toString().padStart(3, '0') + Math.floor(Math.random() * 1000).toString().padStart(3, '0');\n\n    resolvedItems.push({\n      id: itemId,\n      productId: matchedProduct.id,\n      customName: null,\n      customCogs: null,\n      quantity: quantity,\n      price: parseFloat(priceUSD.toFixed(2)),\n      total: parseFloat((quantity * priceUSD).toFixed(2))\n    });\n    \n    productStockUpdates.push({\n      productId: matchedProduct.id,\n      quantity: quantity\n    });\n    productIds.push(matchedProduct.id);\n    subtotalUSD += quantity * priceUSD;\n  } else {\n    // Custom Product\n    if (priceParsed > 0) {\n      priceUSD = priceParsed / rate;\n    } else {\n      priceUSD = 0;\n    }\n    const itemId = Date.now().toString() + Math.floor(Math.random() * 1000).toString().padStart(3, '0') + Math.floor(Math.random() * 1000).toString().padStart(3, '0');\n\n    resolvedItems.push({\n      id: itemId,\n      productId: \"CUSTOM\",\n      customName: item.productName || \"Custom Item\",\n      customCogs: 0,\n      quantity: quantity,\n      price: parseFloat(priceUSD.toFixed(2)),\n      total: parseFloat((quantity * priceUSD).toFixed(2))\n    });\n    subtotalUSD += quantity * priceUSD;\n  }\n}\n\n// Format local currency helper\nconst formatLocal = (usdVal) => {\n  const localVal = usdVal * rate;\n  if (defaultCurrency === \"TRY\") {\n    return localVal.toFixed(2).replace(\".\", \",\") + \" TL\";\n  } else if (defaultCurrency === \"USD\") {\n    return \"$\" + localVal.toFixed(2);\n  } else {\n    return localVal.toFixed(2) + \" \" + defaultCurrency;\n  }\n};\n\n// Shipping & Discount (convert parsed values from local currency to USD)\nconst shippingParsed = parseFloat(orderData.shipping);\nlet shippingUSD = 0;\nif (!isNaN(shippingParsed)) {\n  shippingUSD = shippingParsed / rate;\n} else {\n  // Use default shipping fee from settings (which is already in USD)\n  shippingUSD = parseFloat(settings.shippingFee) || 0;\n}\n\nconst discountParsed = parseFloat(orderData.discount) || 0;\nconst discountUSD = discountParsed / rate;\n\nconst totalUSD = subtotalUSD + shippingUSD - discountUSD;\n\nconst orderId = Date.now().toString() + Math.floor(Math.random() * 1000).toString().padStart(3, '0');\nconst orderNumber = \"MSK-\" + Date.now().toString().slice(-6);\n\nconst orderDocument = {\n  id: orderId,\n  orderNumber: orderNumber,\n  customerId: customerId,\n  status: orderData.status || \"processing\",\n  paymentMethod: orderData.paymentMethod || \"cash\",\n  paymentStatus: orderData.paymentStatus || \"unpaid\",\n  items: resolvedItems,\n  subtotal: parseFloat(subtotalUSD.toFixed(2)),\n  shipping: parseFloat(shippingUSD.toFixed(2)),\n  discount: parseFloat(discountUSD.toFixed(2)),\n  total: parseFloat(totalUSD.toFixed(2)),\n  notes: orderData.notes || \"\",\n  createdAt: new Date().toISOString()\n};\n\n// Pre-format receipt fields for telegram node to ensure absolute consistency and correct currency display\nconst itemsListFormatted = resolvedItems.map(it => {\n  const name = it.customName || (products.find(p => p.id === it.productId) ? (products.find(p => p.id === it.productId).nameEn || products.find(p => p.id === it.productId).nameAr || \"Product\") : \"Product\");\n  return `- ${name} (x${it.quantity}) @ ${formatLocal(it.price)}`;\n}).join(\"\\n\");\n\nreturn {\n  stockOk,\n  stockError,\n  orderDocument,\n  productStockUpdates,\n  productIds,\n  chatId,\n  customerName: customerData.customer.name,\n  subtotalFormatted: formatLocal(subtotalUSD),\n  shippingFormatted: formatLocal(shippingUSD),\n  discountFormatted: formatLocal(discountUSD),\n  totalFormatted: formatLocal(totalUSD),\n  itemsListFormatted,\n  currencyCode: defaultCurrency\n};"
+      },
+      "id": "9c0eb59c-f290-4f16-a759-41c66d28a900",
+      "name": "Resolve Order & Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        9632,
+        1328
+      ]
+    },
+    {
+      "parameters": {
+        "collection": "settings",
+        "options": {}
+      },
+      "id": "1a5b4e23-5973-4d7e-88fb-2a14b2097e5b",
+      "name": "Get Settings",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1,
+      "position": [
+        9440,
+        1328
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "fBZNzWPRDiW39jnK",
+          "name": "MongoDB account"
+        }
+      },
+      "settings": {
+        "executeOnce": true
+      }
+    },
+    {
+      "parameters": {
+        "collection": "products",
+        "options": {}
+      },
+      "id": "189f34ed-7906-4eeb-bcc8-01817e56a448",
+      "name": "Get Products",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1,
+      "position": [
+        9264,
+        1328
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "fBZNzWPRDiW39jnK",
+          "name": "MongoDB account"
+        }
+      }
+    },
+
+    {
+      "parameters": {
+        "collection": "customers",
+        "options": {}
+      },
+      "id": "8d23217b-6631-4dc3-af47-e392b67f12ee",
+      "name": "Insert Customer",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1,
+      "position": [
+        8832,
+        1264
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "fBZNzWPRDiW39jnK",
+          "name": "MongoDB account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.isNewCustomer}}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "a4a89bdf-e333-4929-87e4-53825df86ec2",
+      "name": "If New Customer?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        8640,
+        1328
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const customerList = $items(\"Find Customer\");\nconst parsedGemini = $node[\"Parse Gemini Response\"].json;\n\nlet customerId = \"\";\nlet isNewCustomer = false;\n\nif (customerList.length > 0 && customerList[0].json.id) {\n  customerId = customerList[0].json.id;\n} else {\n  customerId = Date.now().toString() + Math.floor(Math.random() * 1000).toString().padStart(3, '0');\n  isNewCustomer = true;\n}\n\nreturn {\n  customerId,\n  isNewCustomer,\n  customer: parsedGemini.customer,\n  order: parsedGemini.order,\n  chatId: parsedGemini.chatId\n};"
+      },
+      "id": "57d3da27-734b-4804-be07-d355413449e2",
+      "name": "Resolve Customer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        8448,
+        1328
+      ]
+    },
+    {
+      "parameters": {
+        "collection": "customers",
+        "options": {},
+        "query": "={{ JSON.stringify({ \"$or\": [ { \"name\": { \"$regex\": \"^\" + ($node[\"Parse Gemini Response\"].json.customer.name || \"\") + \"$\", \"$options\": \"i\" } }, { \"phone\": ($node[\"Parse Gemini Response\"].json.customer.phone || \"___NO_PHONE___\") } ] }) }}"
+      },
+      "id": "105a001b-c026-477f-84a9-69f755cd822b",
+      "name": "Find Customer",
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1,
+      "position": [
+        8272,
+        1328
+      ],
+      "credentials": {
+        "mongoDb": {
+          "id": "fBZNzWPRDiW39jnK",
+          "name": "MongoDB account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "try {\n  let rawText = $json.candidates[0].content.parts[0].text.trim();\n  if (rawText.startsWith(\"```\")) {\n    rawText = rawText.replace(/^```json\\s*/i, \"\").replace(/```$/, \"\").trim();\n  }\n  const parsed = JSON.parse(rawText);\n  return {\n    customer: parsed.customer,\n    order: parsed.order,\n    chatId: $node[\"Set Chat Variables\"].json.chatId\n  };\n} catch (e) {\n  throw new Error(\"Failed to parse Gemini response: \" + e.message);\n}"
+      },
+      "id": "de5e4b24-9c0e-4e06-bf6a-b2ef16082880",
+      "name": "Parse Gemini Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [
+        8096,
+        1328
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key={{ $env.GEMINI_API_KEY }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { contents: [ { parts: [ { text: \"Parse the following transaction or invoice details from a chat message. Extract customer details and the items sold. Output a structured JSON according to the schema provided. Message: \" + ($node[\"Set Chat Variables\"].json.messageText || \"\") } ] } ], generationConfig: { responseMimeType: \"application/json\", responseSchema: { type: \"object\", properties: { customer: { type: \"object\", properties: { name: { type: \"string\" }, phone: { type: \"string\" }, email: { type: \"string\" }, address: { type: \"string\" }, city: { type: \"string\" }, country: { type: \"string\" } }, required: [\"name\"] }, order: { type: \"object\", properties: { paymentMethod: { type: \"string\", enum: [\"cash\", \"credit_card\", \"transfer\"] }, paymentStatus: { type: \"string\", enum: [\"unpaid\", \"paid\", \"pending\"] }, status: { type: \"string\", enum: [\"pending\", \"processing\", \"shipped\", \"delivered\"] }, shipping: { type: \"number\" }, discount: { type: \"number\" }, notes: { type: \"string\" }, items: { type: \"array\", items: { type: \"object\", properties: { productName: { type: \"string\" }, quantity: { type: \"number\" }, price: { type: \"number\" } }, required: [\"productName\", \"quantity\", \"price\"] } } }, required: [\"items\"] } }, required: [\"customer\", \"order\"] } } } }}",
+        "options": {}
+      },
+      "id": "f416fd6e-ebc3-478a-b42f-9fb5da474342",
+      "name": "Parse with Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        7920,
+        1328
+      ]
+    },
+
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "messageText",
+              "value": "={{$json.message.text}}"
+            },
+            {
+              "name": "chatId",
+              "value": "={{String($json.message.chat.id)}}"
+            }
+          ],
+          "number": [
+            {
+              "name": "messageId",
+              "value": "={{$json.message.message_id}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1c3710e8-1a9f-453c-b3ab-e9c3a136c5a1",
+      "name": "Set Chat Variables",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1,
+      "position": [
+        6992,
+        1232
+      ]
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "4ede1474-c4b9-4d3a-a291-3e5f3bce4c69",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1,
+      "position": [
+        6800,
+        1232
+      ],
+      "webhookId": "3408aed0-90b8-439e-8ae2-dd3f0306005e",
+      "credentials": {
+        "telegramApi": {
+          "id": "PysLTziuBkX9pB7X",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Update Materials Stock": {
+      "main": [
+        []
+      ]
+    },
+    "Calc Materials Stock": {
+      "main": [
+        [
+          {
+            "node": "Update Materials Stock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Materials": {
+      "main": [
+        [
+          {
+            "node": "Calc Materials Stock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Materials": {
+      "main": [
+        [
+          {
+            "node": "Calculate Materials",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Formulas": {
+      "main": [
+        [
+          {
+            "node": "Get Materials",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calc Product Stock": {
+      "main": [
+        [
+          {
+            "node": "Update Product Stock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Product Stock": {
+      "main": [
+        [
+          {
+            "node": "Calc Product Stock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Order": {
+      "main": [
+        [
+          {
+            "node": "Get Formulas",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Split Product Stock",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Sales Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Stock Available?": {
+      "main": [
+        [
+          {
+            "node": "Insert Order",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert Failed Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Order & Items": {
+      "main": [
+        [
+          {
+            "node": "Is Stock Available?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Settings": {
+      "main": [
+        [
+          {
+            "node": "Resolve Order & Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Products": {
+      "main": [
+        [
+          {
+            "node": "Get Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Customer": {
+      "main": [
+        [
+          {
+            "node": "Get Products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If New Customer?": {
+      "main": [
+        [
+          {
+            "node": "Insert Customer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Customer": {
+      "main": [
+        [
+          {
+            "node": "If New Customer?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Customer": {
+      "main": [
+        [
+          {
+            "node": "Resolve Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Gemini Response": {
+      "main": [
+        [
+          {
+            "node": "Find Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse with Gemini": {
+      "main": [
+        [
+          {
+            "node": "Parse Gemini Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Chat Variables": {
+      "main": [
+        [
+          {
+            "node": "Parse with Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Set Chat Variables",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "Europe/Istanbul"
+  },
+  "versionId": "2d937aa2-ae7c-4176-9c17-7d250c7715f5",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "bbe9b14c02fad8c44ae7682148e2e01f6dd76aa5dbe14ec251dd635d0deedfed"
+  },
+  "nodeGroups": [],
+  "id": "SuADctK8Md2ZwNjE",
+  "tags": []
+}

@@ -876,5 +876,43 @@ input[type="checkbox"] {
   color: var(--gold) !important;
 }
 
+/* ─── Text Selection Support ─── */
+.data-table td,
+.totals-block,
+.modal-body,
+.badge,
+.selectable-text,
+.card-title,
+.total-row,
+.stats-grid,
+.stat-value {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+}
+
+/* ─── Month Picker UI ─── */
+.mp-months-grid button {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  border-radius: 8px;
+  padding: 8px 4px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.mp-months-grid button:hover {
+  background: var(--gold-glow);
+  color: var(--gold);
+  border-color: var(--gold);
+}
+.mp-months-grid button.active {
+  background: var(--gold);
+  color: var(--bg-primary);
+  border-color: var(--gold);
+  font-weight: 700;
+}
+
 
 

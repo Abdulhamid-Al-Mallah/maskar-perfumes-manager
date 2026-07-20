@@ -2,6 +2,7 @@
 let _ordPage = 1,
    _ordSearch = "",
    _ordStatus = "ALL",
+   _ordPaymentStatus = "ALL",
    _ordSortBy = "date_desc";
 
 window.toggleOrdSort = function(col) {
@@ -23,7 +24,25 @@ window.render_orders = async function () {
    const modals = document.getElementById("modalContainer");
 
    let filtered = APP.orders.filter((o) => {
+      // Month Filter
+      if (APP.currentMonthFilter && APP.currentMonthFilter !== 'ALL') {
+         const d = o.createdAt || o.date || '';
+         if (!d.startsWith(APP.currentMonthFilter)) return false;
+      }
+      
+      // Order Status Filter
       if (_ordStatus !== "ALL" && o.status !== _ordStatus) return false;
+      
+      // Payment Status Filter
+      if (_ordPaymentStatus !== "ALL") {
+         const payStatus = o.paymentStatus || 'unpaid';
+         if (_ordPaymentStatus === 'NOT_PAID') {
+            if (payStatus === 'paid') return false;
+         } else {
+            if (payStatus !== _ordPaymentStatus) return false;
+         }
+      }
+
       if (_ordSearch) {
          const q = _ordSearch.toLowerCase();
          const cust = APP.customers.find((c) => c.id === o.customerId);
@@ -50,25 +69,68 @@ window.render_orders = async function () {
    const pgData = paginate(filtered, _ordPage);
    _ordPage = pgData.page;
 
+   // Monthly overall stats calculations
+   const monthOrders = (APP.currentMonthFilter && APP.currentMonthFilter !== 'ALL'
+      ? APP.orders.filter(o => (o.createdAt || o.date || '').startsWith(APP.currentMonthFilter))
+      : APP.orders).filter(o => o.status !== 'cancelled');
+   const totalOrdersCount = monthOrders.length;
+   const totalSalesVal = monthOrders.reduce((s, o) => s + (parseFloat(o.total) || 0), 0);
+   const totalPaidVal = monthOrders.filter(o => o.paymentStatus === 'paid').reduce((s, o) => s + (parseFloat(o.total) || 0), 0);
+   const totalOutstandingVal = totalSalesVal - totalPaidVal;
+
    pg.innerHTML = `
-    <div class="page-header">
+    <div class="page-header" style="display: flex; justify-content: space-between; align-items: center;">
       <h1>${t("orders", "nav")}</h1>
-      <button class="btn btn-gold" onclick="openOrderModal()">${ICONS.plus} ${t("New Order", "order")}</button>
+      <div style="display: flex; gap: 10px; align-items: center;">
+         <button class="btn btn-gold" onclick="openOrderModal()">${ICONS.plus} ${t("New Order", "order")}</button>
+         ${renderMonthPickerHtml()}
+      </div>
     </div>
+    
+    <!-- Summary Analytics Cards Grid -->
+    <div class="stats-grid mb-16" style="grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); display: grid; gap: 16px;">
+      <div class="stat-card" style="padding: 12px 16px;">
+        <div class="stat-label" style="font-size: 0.75rem;">Total Orders (${APP.currentMonthFilter === 'ALL' ? 'All Time' : 'Month'})</div>
+        <div class="stat-value" style="font-size: 1.3rem; margin-top: 4px;">${totalOrdersCount}</div>
+      </div>
+      <div class="stat-card" style="padding: 12px 16px;">
+        <div class="stat-label" style="font-size: 0.75rem;">Total Sales Value</div>
+        <div class="stat-value" style="font-size: 1.3rem; margin-top: 4px; color: var(--gold);">${fmt(totalSalesVal, 'USD')}</div>
+      </div>
+      <div class="stat-card" style="padding: 12px 16px;">
+        <div class="stat-label" style="font-size: 0.75rem;">Collected (Paid)</div>
+        <div class="stat-value" style="font-size: 1.3rem; margin-top: 4px; color: var(--success);">${fmt(totalPaidVal, 'USD')}</div>
+      </div>
+      <div class="stat-card" style="padding: 12px 16px;">
+        <div class="stat-label" style="font-size: 0.75rem;">Outstanding (Not Paid)</div>
+        <div class="stat-value" style="font-size: 1.3rem; margin-top: 4px; color: var(--error);">${fmt(totalOutstandingVal, 'USD')}</div>
+      </div>
+    </div>
+
     <div class="card">
-      <div class="filter-bar">
+      <div class="filter-bar" style="display: flex; gap: 10px; flex-wrap: wrap;">
         <div class="form-group search-wrap" style="flex:2">${ICONS.search}
           <input type="text" id="ordSearch" placeholder="${t("search")}" value="${_ordSearch}">
         </div>
-        <div class="form-group">
+        <div class="form-group" style="min-width: 140px;">
           <label>${t("status")}</label>
           <select id="ordStatusFilter">
-            <option value="ALL">All</option>
+            <option value="ALL">All Statuses</option>
             <option value="pending" ${_ordStatus === "pending" ? "selected" : ""}>Pending</option>
             <option value="processing" ${_ordStatus === "processing" ? "selected" : ""}>Processing</option>
             <option value="shipped" ${_ordStatus === "shipped" ? "selected" : ""}>Shipped</option>
             <option value="delivered" ${_ordStatus === "delivered" ? "selected" : ""}>Delivered</option>
             <option value="cancelled" ${_ordStatus === "cancelled" ? "selected" : ""}>Cancelled</option>
+          </select>
+        </div>
+        <div class="form-group" style="min-width: 140px;">
+          <label>Payment Status</label>
+          <select id="ordPaymentStatusFilter">
+            <option value="ALL">All Payments</option>
+            <option value="paid" ${_ordPaymentStatus === "paid" ? "selected" : ""}>Paid</option>
+            <option value="NOT_PAID" ${_ordPaymentStatus === "NOT_PAID" ? "selected" : ""}>Unpaid / Pending</option>
+            <option value="pending" ${_ordPaymentStatus === "pending" ? "selected" : ""}>Pending Payment</option>
+            <option value="unpaid" ${_ordPaymentStatus === "unpaid" ? "selected" : ""}>Unpaid</option>
           </select>
         </div>
       </div>
@@ -78,7 +140,7 @@ window.render_orders = async function () {
           <th style="cursor:pointer; user-select:none;" onclick="window.toggleOrdSort('date')">${t("date")}${getHeaderArrow(_ordSortBy, 'date_asc', 'date_desc')}</th>
           <th>${t("customer")}</th>
           <th style="cursor:pointer; user-select:none;" onclick="window.toggleOrdSort('total')">${t("total")}${getHeaderArrow(_ordSortBy, 'total_asc', 'total_desc')}</th>
-          <th>${t("payment", "order")}</th>
+          <th>Payment Status</th>
           <th>${t("status")}</th>
           <th class="text-right">${t("actions")}</th>
         </tr></thead><tbody>
@@ -87,14 +149,16 @@ window.render_orders = async function () {
               ? pgData.items
                    .map((o) => {
                       const cust = APP.customers.find((c) => c.id === o.customerId);
+                      const payStatus = o.paymentStatus || 'unpaid';
                       return `<tr>
-            <td class="fw-700">${escapeHtml(o.orderNumber || '-')}</td>
+            <td class="fw-700"><a href="#" onclick="window.viewOrderDetails('${o.id}'); return false;" style="color: var(--gold); text-decoration: underline;">${escapeHtml(o.orderNumber || '-')}</a></td>
             <td class="text-muted">${fmtDate(o.createdAt)}</td>
             <td>${escapeHtml(cust?.name || '-')}</td>
             <td class="text-gold fw-700">${fmt(o.total, "USD")}</td>
-            <td><span class="badge badge-${o.paymentMethod || "cash"}">${t(o.paymentMethod || "cash", "order")}</span></td>
+            <td><span class="badge badge-${payStatus}">${t(payStatus, "order")}</span></td>
             <td><span class="badge badge-${o.status}">${t(o.status, "order")}</span></td>
             <td><div class="table-actions">
+              <button class="btn-icon-only edit" onclick="window.viewOrderDetails('${o.id}')" title="View Details">${ICONS.eye}</button>
               <button class="btn-icon-only edit" onclick="openOrderModal('${o.id}')" title="Edit Order">${ICONS.edit}</button>
               <button class="btn-icon-only" onclick="printOrder('${o.id}')" title="Print">${ICONS.printer}</button>
               <button class="btn-icon-only delete" onclick="deleteOrder('${o.id}')">${ICONS.trash}</button>
@@ -128,12 +192,21 @@ window.render_orders = async function () {
       _ordPage = 1;
       render_orders();
    });
+   document.getElementById("ordPaymentStatusFilter")?.addEventListener("change", (e) => {
+      _ordPaymentStatus = e.target.value;
+      _ordPage = 1;
+      render_orders();
+   });
    pg.querySelectorAll(".page-btn[data-p]").forEach((b) =>
       b.addEventListener("click", () => {
          _ordPage = parseInt(b.dataset.p);
          render_orders();
       }),
    );
+   
+   initMonthPicker(pg, async () => {
+      await render_orders();
+   });
 
    // Ensure modals
    if (!document.getElementById("orderModal")) {

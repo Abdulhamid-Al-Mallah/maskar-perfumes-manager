@@ -41,3 +41,6 @@ ehthumbs.db
 .env.production
 .env.keys
 .env.vault
+
+# n8n debug output (contains chat data)
+latest_execution.json

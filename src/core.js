@@ -5,7 +5,7 @@
 // ── Global State ──
 const APP = {
   products: [], orders: [], customers: [], expenses: [],
-  materials: [], settings: {},
+  materials: [], formulas: [], settings: {},
   currentPage: 'dashboard', lang: 'en',
   pageSize: 12, currentPages: {}
 };
@@ -125,6 +125,7 @@ const ICONS = {
   search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
   printer: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>',
   copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>',
+  eye: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
 };
 
 const NAV_ITEMS = ['dashboard','products','inventory','orders','customers','accounting','calculator','settings'];
@@ -299,13 +300,14 @@ async function navigateTo(page) {
 
 // ── Data Loading ──
 async function loadAllData() {
-  const [products, orders, customers, expenses, materials, settings] = await Promise.all([
+  const [products, orders, customers, expenses, materials, settings, formulas] = await Promise.all([
     window.api.getProducts(),
     window.api.getOrders(),
     window.api.getCustomers(),
     window.api.getExpenses(),
     window.api.getMaterials(),
-    window.api.getSettings()
+    window.api.getSettings(),
+    window.api.getFormulas ? window.api.getFormulas() : Promise.resolve([])
   ]);
 
   APP.products = products || [];
@@ -314,7 +316,15 @@ async function loadAllData() {
   APP.expenses = expenses || [];
   APP.materials = materials || [];
   APP.settings = settings || {};
+  APP.formulas = formulas || [];
   APP.lang = 'en';
+
+  if (!APP.currentMonthFilter) {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    APP.currentMonthFilter = `${yyyy}-${mm}`;
+  }
 
   if (typeof window.updateSystemAlerts === 'function') {
     window.updateSystemAlerts();
@@ -709,6 +719,253 @@ const observer = new MutationObserver(() => {
   isObserving = true;
 });
 observer.observe(document.body, { childList: true, subtree: true });
+
+// ── Month Picker UI Component ──
+window.renderMonthPickerHtml = function() {
+  const current = APP.currentMonthFilter;
+  let label = "All Time";
+  if (current && current !== 'ALL') {
+    const [year, month] = current.split('-');
+    const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    label = `${monthNames[parseInt(month) - 1]} ${year}`;
+  }
+  
+  return `
+    <div class="month-picker-container select-month-btn-wrapper" style="position: relative; display: inline-block; -webkit-app-region: no-drag;">
+      <button class="btn btn-outline btn-sm btnMonthPicker" style="display: flex; align-items: center; gap: 8px; font-weight: 600; padding: 8px 12px; height: 36px;">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <span>${label}</span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="margin-left: 4px;"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+      <div class="month-picker-dropdown monthPickerDropdown" style="display: none; position: absolute; right: 0; top: calc(100% + 6px); background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); padding: 16px; z-index: 1000; width: 280px; -webkit-user-select: none; user-select: none;">
+        <div class="flex-between mb-16" style="align-items: center; display: flex; justify-content: space-between;">
+          <button class="btn btn-icon-only mpPrevYear" style="padding: 4px; font-weight: bold;">&lt;</button>
+          <span class="fw-700 mpYearLabel" style="font-size: 1.1rem; color: var(--gold);">2026</span>
+          <button class="btn btn-icon-only mpNextYear" style="padding: 4px; font-weight: bold;">&gt;</button>
+        </div>
+        <div class="mp-months-grid" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px;">
+        </div>
+        <div class="flex-between" style="border-top: 1px solid var(--border); padding-top: 12px; gap: 8px; display: flex; justify-content: space-between;">
+          <button class="btn btn-outline btn-sm mpBtnAllTime" style="flex: 1; font-size: 0.75rem; padding: 6px 0;">All Time</button>
+          <button class="btn btn-gold btn-sm mpBtnThisMonth" style="flex: 1; font-size: 0.75rem; padding: 6px 0;">This Month</button>
+        </div>
+      </div>
+    </div>
+  `;
+};
+
+window.initMonthPicker = function(container, onSelectCallback) {
+  const btn = container.querySelector('.btnMonthPicker');
+  const dropdown = container.querySelector('.monthPickerDropdown');
+  if (!btn || !dropdown) return;
+  
+  const closeDropdown = () => {
+    dropdown.style.display = 'none';
+  };
+  
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isShowing = (dropdown.style.display === 'block');
+    dropdown.style.display = isShowing ? 'none' : 'block';
+  });
+  
+  let currentVal = APP.currentMonthFilter;
+  let activeYear = new Date().getFullYear();
+  if (currentVal && currentVal !== 'ALL') {
+    activeYear = parseInt(currentVal.split('-')[0]);
+  }
+  
+  const yearLabel = container.querySelector('.mpYearLabel');
+  
+  const updateYearDisplay = () => {
+    yearLabel.textContent = activeYear;
+    renderMonths();
+  };
+  
+  const renderMonths = () => {
+    const grid = dropdown.querySelector('.mp-months-grid');
+    if (!grid) return;
+    const shortNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    
+    grid.innerHTML = shortNames.map((name, idx) => {
+      const mVal = String(idx + 1).padStart(2, '0');
+      const fullVal = `${activeYear}-${mVal}`;
+      const isActive = (currentVal === fullVal);
+      return `<button class="mp-month-btn ${isActive ? 'active' : ''}" data-val="${fullVal}">${name}</button>`;
+    }).join('');
+    
+    grid.querySelectorAll('.mp-month-btn').forEach(b => {
+      b.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const val = b.dataset.val;
+        APP.currentMonthFilter = val;
+        closeDropdown();
+        if (onSelectCallback) await onSelectCallback(val);
+      });
+    });
+  };
+  
+  container.querySelector('.mpPrevYear').addEventListener('click', (e) => {
+    e.stopPropagation();
+    activeYear--;
+    updateYearDisplay();
+  });
+  
+  container.querySelector('.mpNextYear').addEventListener('click', (e) => {
+    e.stopPropagation();
+    activeYear++;
+    updateYearDisplay();
+  });
+  
+  container.querySelector('.mpBtnAllTime').addEventListener('click', async (e) => {
+    e.stopPropagation();
+    APP.currentMonthFilter = 'ALL';
+    closeDropdown();
+    if (onSelectCallback) await onSelectCallback('ALL');
+  });
+  
+  container.querySelector('.mpBtnThisMonth').addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const val = `${y}-${m}`;
+    APP.currentMonthFilter = val;
+    closeDropdown();
+    if (onSelectCallback) await onSelectCallback(val);
+  });
+  
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.month-picker-container')) {
+      closeDropdown();
+    }
+  });
+  
+  updateYearDisplay();
+};
+
+// ── Order Details Viewer ──
+window.viewOrderDetails = function(orderId) {
+  const o = APP.orders.find(x => x.id === orderId);
+  if (!o) return showToast('Order not found', 'error');
+  
+  const cust = APP.customers.find(c => c.id === o.customerId);
+  const orderDate = fmtDate(o.createdAt || o.date);
+  
+  const itemsHtml = (o.items || []).map(it => {
+    let prodName = '';
+    let isCustom = false;
+    let unitCost = 0;
+    
+    if (it.productId === 'CUSTOM') {
+      prodName = it.customName || 'Custom Item';
+      isCustom = true;
+      unitCost = it.customCogs || 0;
+    } else {
+      const p = APP.products.find(x => x.id === it.productId);
+      prodName = p ? getProductName(p) : 'Unknown Product';
+      unitCost = p ? (p.costOfGoodsSold || 0) + (p.additional || 0) : 0;
+    }
+    
+    const qty = it.quantity || 0;
+    const price = it.price || 0;
+    const total = it.total || (qty * price);
+    
+    return `
+      <tr>
+        <td class="fw-700">
+          ${escapeHtml(prodName)}
+          ${isCustom ? '<span class="badge badge-low" style="font-size: 0.65rem; padding: 2px 6px; margin-left: 6px;">Custom</span>' : ''}
+        </td>
+        <td class="text-muted">${fmt(unitCost, 'USD')}</td>
+        <td class="text-muted">${fmt(price, 'USD')}</td>
+        <td>${qty}</td>
+        <td class="text-gold fw-700 text-right">${fmt(total, 'USD')}</td>
+      </tr>
+    `;
+  }).join('');
+  
+  const modalHtml = renderModal('orderDetailsModal', `Order Details — ${escapeHtml(o.orderNumber || '-')}`, `
+    <div style="font-size: 0.95rem; line-height: 1.5;">
+      <div class="form-grid mb-16" style="grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 16px;">
+        <div>
+          <div style="color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase;">Order Date</div>
+          <div class="fw-700 mt-4">${orderDate}</div>
+        </div>
+        <div>
+          <div style="color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase;">Order Status</div>
+          <div class="mt-4"><span class="badge badge-${o.status}">${t(o.status || 'pending', 'order')}</span></div>
+        </div>
+        <div>
+          <div style="color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase;">Payment Status</div>
+          <div class="mt-4"><span class="badge badge-${o.paymentStatus || 'unpaid'}">${t(o.paymentStatus || 'unpaid', 'order')}</span></div>
+        </div>
+        <div>
+          <div style="color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase;">Payment Method</div>
+          <div class="mt-4"><span class="badge badge-${o.paymentMethod || 'cash'}">${t(o.paymentMethod || 'cash', 'order')}</span></div>
+        </div>
+      </div>
+      
+      <hr style="border-color: var(--border); margin: 16px 0;" />
+      
+      <div class="mb-16">
+        <div class="card-title" style="font-size: 1rem; margin-bottom: 8px;">Customer Information</div>
+        <div class="form-grid" style="grid-template-columns: 1fr 1fr; gap: 8px;">
+          <div><span style="color: var(--text-muted);">Name:</span> <span class="fw-700">${escapeHtml(cust?.name || '-')}</span></div>
+          <div><span style="color: var(--text-muted);">Phone:</span> <span class="fw-700">${escapeHtml(cust?.phone || '-')}</span></div>
+          <div class="full-width"><span style="color: var(--text-muted);">Address:</span> <span>${escapeHtml(cust?.address || '')} ${escapeHtml(cust?.city || '')} ${escapeHtml(cust?.country || '')}</span></div>
+        </div>
+      </div>
+      
+      <hr style="border-color: var(--border); margin: 16px 0;" />
+      
+      <div class="card mb-16" style="padding: 0; background: none; border: 1px solid var(--border);">
+        <div class="table-container" style="max-height: 200px; overflow-y: auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Product</th>
+                <th>Cost (COGS)</th>
+                <th>Price</th>
+                <th>Qty</th>
+                <th class="text-right">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${itemsHtml}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      
+      <div class="totals-block" style="margin-top: 12px; margin-left: auto; max-width: 320px;">
+        <div class="total-row"><span>Subtotal:</span><span class="fw-700">${fmt(o.subtotal || 0, 'USD')}</span></div>
+        <div class="total-row"><span>Shipping:</span><span class="fw-700">${fmt(o.shipping || 0, 'USD')}</span></div>
+        <div class="total-row"><span>Discount:</span><span class="fw-700">-${fmt(o.discount || 0, 'USD')}</span></div>
+        <div class="total-row grand"><span>Grand Total:</span><span class="text-gold fw-700">${fmt(o.total || 0, 'USD')}</span></div>
+      </div>
+      
+      ${o.notes ? `
+        <hr style="border-color: var(--border); margin: 16px 0;" />
+        <div>
+          <div style="color: var(--text-muted); font-size: 0.8rem; text-transform: uppercase; margin-bottom: 4px;">Notes</div>
+          <div style="background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 0.9rem;">${escapeHtml(o.notes)}</div>
+        </div>
+      ` : ''}
+    </div>
+  `, `
+    <button class="btn btn-outline" onclick="closeModal('orderDetailsModal')">Close</button>
+    <button class="btn btn-gold" onclick="closeModal('orderDetailsModal'); printOrder('${o.id}')">${ICONS.printer} Print Invoice</button>
+  `, 'lg');
+  
+  const existing = document.getElementById('orderDetailsModal');
+  if (existing) {
+    existing.closest('.modal-overlay').remove();
+  }
+  
+  document.getElementById('modalContainer').insertAdjacentHTML('beforeend', modalHtml);
+  openModal('orderDetailsModal');
+};
 
 document.addEventListener('DOMContentLoaded', () => {
   initApp();

@@ -228,15 +228,109 @@ ipcMain.on('window:maximize', () => {
 ipcMain.on('window:close', () => mainWindow && mainWindow.close());
 
 // ---------------------------------------------------------------------------
+// Database Migration Helper
+// ---------------------------------------------------------------------------
+async function migrateDatabase(oldUri, newUri) {
+  const maskUri = (u) => String(u).replace(/\/\/([^:@/]+):[^@]*@/, '//$1:****@');
+  console.log(`Starting database migration...\nSource: ${maskUri(oldUri)}\nDestination: ${maskUri(newUri)}`);
+  
+  let oldClient = null;
+  let newClient = null;
+  
+  try {
+    let oldDbName = 'maskar';
+    try {
+      const parsed = new URL(oldUri);
+      const pathName = parsed.pathname;
+      if (pathName && pathName !== '/') {
+        oldDbName = pathName.replace(/^\//, '');
+      }
+    } catch (e) {
+      const match = oldUri.match(/\/([^/?]+)(\?|$)/);
+      if (match) oldDbName = match[1];
+    }
+    
+    let newDbName = 'maskar';
+    try {
+      const parsed = new URL(newUri);
+      const pathName = parsed.pathname;
+      if (pathName && pathName !== '/') {
+        newDbName = pathName.replace(/^\//, '');
+      }
+    } catch (e) {
+      const match = newUri.match(/\/([^/?]+)(\?|$)/);
+      if (match) newDbName = match[1];
+    }
+
+    oldClient = new MongoClient(oldUri);
+    await oldClient.connect();
+    const oldDb = oldClient.db(oldDbName);
+    
+    newClient = new MongoClient(newUri);
+    await newClient.connect();
+    const newDb = newClient.db(newDbName);
+    
+    const collections = ['users', 'settings', 'products', 'orders', 'formulas', 'materials', 'customers', 'expenses'];
+    
+    for (const colName of collections) {
+      console.log(`Migrating collection: ${colName}...`);
+      const oldCol = oldDb.collection(colName);
+      const newCol = newDb.collection(colName);
+      
+      const data = await oldCol.find({}).toArray();
+      if (data && data.length > 0) {
+        await newCol.deleteMany({});
+        await newCol.insertMany(data);
+        console.log(`Migrated ${data.length} records in ${colName}`);
+      } else {
+        console.log(`Collection ${colName} is empty in source DB.`);
+      }
+    }
+    
+    console.log("Migration completed successfully!");
+    return { success: true };
+  } catch (err) {
+    console.error("Migration failed:", err);
+    return { success: false, error: err.message };
+  } finally {
+    if (oldClient) {
+      try {
+        await oldClient.close();
+      } catch (e) {}
+    }
+    if (newClient) {
+      try {
+        await newClient.close();
+      } catch (e) {}
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // IPC: Authentication & Setup Handlers
 // ---------------------------------------------------------------------------
 ipcMain.handle('auth:checkSetup', async () => {
   const uri = getSavedMongoUri();
-  if (!uri) {
+  // Optional one-time migration target, supplied via environment (never hardcode credentials).
+  const migrateToUri = process.env.MASKAR_MIGRATE_TO_URI;
+
+  if (uri && migrateToUri && uri !== migrateToUri) {
+    // Migrate old database to the new database
+    const migResult = await migrateDatabase(uri, migrateToUri);
+    if (migResult.success) {
+      saveMongoUri(migrateToUri);
+      console.log("Database migrated successfully and URI updated to new one.");
+    } else {
+      console.error("Migration failed:", migResult.error);
+      return { setupRequired: true, error: `Database migration failed: ${migResult.error}` };
+    }
+  } else if (!uri) {
+    // No connection configured yet: show the setup screen so the user enters their own URI.
     return { setupRequired: true };
   }
-  
-  const conn = await connectToMongo(uri);
+
+  const currentUri = getSavedMongoUri();
+  const conn = await connectToMongo(currentUri);
   if (!conn.success) {
     return { setupRequired: true, error: `Could not connect to database: ${conn.error}` };
   }
@@ -706,7 +800,8 @@ ipcMain.handle('db:formulas:get', async (_, productId) => {
   checkAuth();
   if (!db) return [];
   try {
-    const list = await db.collection('formulas').find({ productId }).toArray();
+    const query = productId ? { productId } : {};
+    const list = await db.collection('formulas').find(query).toArray();
     return list.map(item => { delete item._id; return item; });
   } catch (e) {
     console.error(e);
